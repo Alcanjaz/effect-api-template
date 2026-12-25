@@ -1,6 +1,7 @@
 node_modules/
 coverage/
 .pglite/
+.pglite.lock
 .env
 .env.*
 !.env.example

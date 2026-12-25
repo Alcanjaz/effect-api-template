@@ -1,13 +1,18 @@
 import { assert, describe, it } from "@effect/vitest"
 import { inspect } from "node:util"
 import { Effect, Option, Redacted } from "effect"
-import { AppConfig } from "../src/core/config.ts"
+import { AppConfig, JwtSecret } from "../src/core/config.ts"
 import { testConfig } from "./support.ts"
 
 const read = (env: Record<string, string>) => AppConfig.pipe(Effect.provide(testConfig(env)))
 
 const failure = (env: Record<string, string>) =>
   Effect.map(Effect.flip(read(env)), (error) => String(error))
+
+const longSecret = "0123456789abcdef0123456789abcdef"
+
+const readSecret = (env: Record<string, string>) =>
+  Effect.map(JwtSecret.pipe(Effect.provide(testConfig(env))), Redacted.value)
 
 describe("config", () => {
   it.effect("has defaults that work without any setup", () =>
@@ -45,7 +50,11 @@ describe("config", () => {
   it.effect("accepts a Postgres URL", () =>
     Effect.gen(function* () {
       const url = "postgresql://shop:p%40ss@db.example:5432/shop?sslmode=require"
-      const { databaseUrl } = yield* read({ NODE_ENV: "production", DATABASE_URL: url })
+      const { databaseUrl } = yield* read({
+        NODE_ENV: "production",
+        DATABASE_URL: url,
+        JWT_SECRET: longSecret,
+      })
       assert.deepStrictEqual(Option.map(databaseUrl, Redacted.value), Option.some(url))
       assert.notInclude(inspect(databaseUrl), "p%40ss")
     }),
@@ -67,6 +76,36 @@ describe("config", () => {
           assert.notInclude(everything, "hunter2")
           assert.notInclude(JSON.stringify(error), "hunter2")
         }),
+    ),
+  )
+
+  it.effect("generates a different JWT_SECRET for each development run", () =>
+    Effect.gen(function* () {
+      const [first, second] = [yield* readSecret({}), yield* readSecret({})]
+      assert.isAtLeast(first.length, 32)
+      assert.notStrictEqual(first, second)
+      assert.strictEqual(yield* readSecret({ JWT_SECRET: longSecret }), longSecret)
+    }),
+  )
+
+  it.effect("measures JWT_SECRET in bytes", () =>
+    Effect.gen(function* () {
+      const twoBytesEach = "é".repeat(16)
+      assert.strictEqual(yield* readSecret({ JWT_SECRET: twoBytesEach }), twoBytesEach)
+    }),
+  )
+
+  it.effect("names a short JWT_SECRET without showing it, in development too", () =>
+    Effect.forEach(["development", "production"], (NODE_ENV) =>
+      Effect.gen(function* () {
+        const env = { NODE_ENV, DATABASE_URL: "postgres://db.example/shop" }
+        const secret = "hunter2".padEnd(31, "!")
+        const error = yield* Effect.flip(readSecret({ ...env, JWT_SECRET: secret }))
+        assert.include(String(error), "JWT_SECRET")
+        assert.include(String(error), "at least 32 bytes")
+        const everything = inspect(error, { depth: null, showHidden: true }) + JSON.stringify(error)
+        assert.notInclude(everything, "hunter2")
+      }),
     ),
   )
 })

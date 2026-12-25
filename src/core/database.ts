@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite"
 import { fileURLToPath } from "node:url"
 import { NodeServices } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
@@ -12,7 +13,7 @@ const int8 = 20
 const date = 1082
 
 /** Where development keeps its database, relative to where `pnpm dev` runs. */
-const developmentFolder = ".pglite"
+export const developmentFolder = ".pglite"
 
 export class InvalidDatabaseUrl extends Data.TaggedError("InvalidDatabaseUrl")<{
   readonly message: string
@@ -30,9 +31,37 @@ export const postgres = (url: Redacted.Redacted) =>
     ),
   )
 
+export class DatabaseInUse extends Data.TaggedError("DatabaseInUse")<{
+  readonly message: string
+}> {}
+
+/**
+ * Lets one program at a time use a PGlite folder. PGlite doesn't check this itself, and two at
+ * once can damage the data.
+ *
+ * The lock is SQLite's, on an empty file next to the folder. The system drops it when the
+ * process ends, however it ends, so a crash never leaves it behind.
+ */
+const lockFolder = (dataDir: string) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const file = yield* Effect.acquireRelease(
+        Effect.sync(() => new DatabaseSync(`${dataDir}.lock`)),
+        (open) => Effect.sync(() => open.close()),
+      )
+      yield* Effect.try({
+        try: () => file.exec("BEGIN EXCLUSIVE"),
+        catch: () =>
+          new DatabaseInUse({
+            message: `Another program is using the database in ${dataDir}, probably \`pnpm dev\`. Stop it and try again.`,
+          }),
+      })
+    }),
+  )
+
 /** Postgres running inside this process, saved in `dataDir` or kept in memory without one. */
-export const pglite = (dataDir?: string) =>
-  PgliteClient.layer({
+export const pglite = (dataDir?: string) => {
+  const client = PgliteClient.layer({
     ...(dataDir === undefined ? {} : { dataDir }),
     // Read these types the way the Postgres driver does, so code behaves the same on both.
     parsers: {
@@ -40,6 +69,8 @@ export const pglite = (dataDir?: string) =>
       [date]: (value: string) => value,
     },
   })
+  return dataDir === undefined ? client : client.pipe(Layer.provide(lockFolder(dataDir)))
+}
 
 /**
  * Applies the files in `migrations/` that haven't run yet, and returns them.
@@ -55,16 +86,25 @@ export const migrate = Migrator.make({})({
 export const withMigrations = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) =>
   Layer.effectDiscard(migrate).pipe(Layer.provideMerge(database))
 
+/** The database the settings ask for, as it is. */
+export const ConfiguredDatabase = Layer.unwrap(
+  Effect.map(
+    AppConfig,
+    ({
+      databaseUrl,
+    }): Layer.Layer<SqlClient.SqlClient, InvalidDatabaseUrl | DatabaseInUse | SqlError.SqlError> =>
+      Option.match(databaseUrl, { onNone: () => pglite(developmentFolder), onSome: postgres }),
+  ),
+)
+
 /**
- * The database the settings ask for. Development migrates it on start; anywhere else that is a
- * separate step, `pnpm db:migrate`.
+ * The same, migrated on start in development. Anywhere else that is a separate step,
+ * `pnpm db:migrate`.
  */
 export const DatabaseLive = Layer.unwrap(
-  Effect.map(AppConfig, ({ databaseUrl, development }) => {
-    const database: Layer.Layer<SqlClient.SqlClient, InvalidDatabaseUrl | SqlError.SqlError> =
-      Option.match(databaseUrl, { onNone: () => pglite(developmentFolder), onSome: postgres })
-    return development ? withMigrations(database) : database
-  }),
+  Effect.map(AppConfig, ({ development }) =>
+    development ? withMigrations(ConfiguredDatabase) : ConfiguredDatabase,
+  ),
 )
 
 const violations: Record<string, "unique" | "reference" | "range"> = {
