@@ -64,6 +64,8 @@ curl http://localhost:3000/products -H "Authorization: Bearer $TOKEN" \
   -F name=Lamp -F priceCents=1999 -F image=@lamp.png
 ```
 
+Names have 1 to 200 characters, without line breaks or tabs, and spaces around them are removed. `PATCH /products/:id` takes a `name`, a `priceCents` or both, and refuses an empty change and any other field.
+
 Images are JPEG or PNG, up to 5 MB, and are recognised by their contents rather than by what the client calls them. The server names the file, and `GET /images/<imageName>` returns it.
 
 They are kept in `UPLOAD_DIR`, on a disk that has to survive restarts and be shared if several copies of the server run. The server doesn't create this folder outside development, because a missing one is more likely a disk that wasn't mounted. To store them elsewhere, write another implementation of `ImageStorage` in `src/modules/products/images.ts`.
