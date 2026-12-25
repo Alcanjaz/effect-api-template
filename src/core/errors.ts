@@ -1,5 +1,6 @@
-import { Effect, Schema, SchemaIssue } from "effect"
-import { type HttpApiError, HttpApiMiddleware } from "effect/http-api"
+import { Context, Effect, Layer, Schema, SchemaIssue } from "effect"
+import { HttpIncomingMessage } from "effect/http"
+import { HttpApiError, HttpApiMiddleware } from "effect/http-api"
 
 /**
  * Every error response has this shape: a `_tag` for code and a `message` for people.
@@ -19,6 +20,11 @@ export class UnsupportedMediaType extends Schema.TaggedError<
   UnsupportedMediaType,
   { readonly brand: unique symbol }
 >()("UnsupportedMediaType", { message: Schema.String }, { httpApiStatus: 415 }) {}
+
+export class BodyTooLarge extends Schema.TaggedError<
+  BodyTooLarge,
+  { readonly brand: unique symbol }
+>()("BodyTooLarge", { message: Schema.String }, { httpApiStatus: 413 }) {}
 
 export class InternalError extends Schema.TaggedError<
   InternalError,
@@ -45,14 +51,26 @@ export const isRequestFault = (error: HttpApiError.HttpApiSchemaError) =>
   error.kind !== "Body" && error.kind !== "ResponseHeaders"
 
 /**
- * Declares `InvalidRequest` on a group, so the docs and the typed client know about it.
- * Without it the server still answers with `InvalidRequest`, but undocumented.
+ * Declares `InvalidRequest` and `BodyTooLarge` on a group, so the docs and the typed client
+ * know about them. Without it the server still answers with both, but undocumented.
+ *
+ * It also lets an endpoint replace `defaultBodyLimit` from http.ts, with
+ * `.annotate(HttpIncomingMessage.MaxBodySize, ByteSize.mebibytes(1))`. Without it that
+ * annotation does nothing.
  */
 export class RequestErrors extends HttpApiMiddleware.Service<RequestErrors>()(
   "core/RequestErrors",
-  { error: InvalidRequest },
+  { error: [InvalidRequest, BodyTooLarge] },
 ) {
-  static readonly layer = HttpApiMiddleware.layerSchemaErrorTransform(RequestErrors, (error) =>
-    Effect.fail(isRequestFault(error) ? invalidRequest(error) : error),
-  )
+  static readonly layer = Layer.succeed(RequestErrors, (handler, { endpoint }) => {
+    const limit = Context.get(endpoint.annotations, HttpIncomingMessage.MaxBodySize)
+    const answered = Effect.mapError(handler, (error) =>
+      HttpApiError.HttpApiSchemaError.is(error) && isRequestFault(error)
+        ? invalidRequest(error)
+        : error,
+    )
+    return limit === undefined
+      ? answered
+      : Effect.provideService(answered, HttpIncomingMessage.MaxBodySize, limit)
+  })
 }
