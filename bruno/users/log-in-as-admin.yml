@@ -1,0 +1,33 @@
+info:
+  name: Log in as admin
+  type: http
+  seq: 5
+
+http:
+  method: POST
+  url: "{{baseUrl}}/auth/login"
+  body:
+    type: json
+    data: |-
+      {
+        "email": "{{adminEmail}}",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 200) {
+          bru.setVar("adminToken", res.body.accessToken);
+        }
+    - type: tests
+      code: |-
+        test("answers 200", function () {
+          expect(res.status).to.equal(200);
+        });
+
+docs: |-
+  Saves the token as `adminToken`, next to the ordinary user's.
+
+  Each email gets 10 logins every 15 minutes, right or wrong. After that this answers 429, until the time passes or the server restarts.

@@ -1,0 +1,40 @@
+opencollection: 1.0.0
+
+info:
+  name: Shop API
+
+request:
+  auth:
+    type: bearer
+    token: "{{token}}"
+
+docs:
+  content: |-
+    # Shop API
+
+    Requests for trying the API by hand, with one folder per module. Start the server with `pnpm dev` and choose the `local` environment.
+
+    Run `users` from top to bottom, or send **Sign up** and then **Log in**. Logging in saves the token, and every request whose auth is "Inherit" sends it. Tokens last one hour, and stop working when the server restarts: then log in again.
+
+    ## Admin requests
+
+    These send the token saved by **Log in as admin**. To set that account up once:
+
+    1. Send **Sign up the admin**.
+    2. Stop `pnpm dev`, which is using the local database.
+    3. Run `pnpm admin:grant admin@example.com`.
+    4. Start `pnpm dev` again. The restart ended all tokens, so send both logins again.
+
+    Until then, admin requests answer 403.
+
+    ## Accounts and tokens
+
+    The accounts and the password in the `local` environment are made up, and git tracks that file. Don't put real ones there.
+
+    In a script, save tokens with `bru.setVar`, which never writes to this folder. `bru.setEnvVar` and `bru.setCollectionVar` would write them to a file that git tracks.
+  type: text/markdown
+
+extensions:
+  bruno:
+    presets:
+      defaultEnvironment: local
