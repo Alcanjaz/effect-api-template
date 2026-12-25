@@ -32,7 +32,7 @@ Give a new migration the highest number. One numbered below the last applied mig
 
 ## Users
 
-Sign up with `POST /auth/signup` and log in with `POST /auth/login`. Login returns an access token, valid for one hour, to send as `Authorization: Bearer <token>`. In development, tokens also stop working when the server restarts, because it generates a new `JWT_SECRET`. Set one yourself to avoid that.
+Sign up with `POST /auth/signup` (passwords have 8 to 128 characters) and log in with `POST /auth/login`. Login returns an access token, valid for one hour, to send as `Authorization: Bearer <token>`. In development, tokens also stop working when the server restarts, because it generates a new `JWT_SECRET`. Set one yourself to avoid that.
 
 Nobody can sign up as an admin. Sign up normally, then run:
 
@@ -42,7 +42,7 @@ pnpm admin:grant ada@example.com
 
 This uses the database in `DATABASE_URL`, or the local one in `.pglite/` when that isn't set, and says which one it changed. Only one program can use the local database at a time, so stop `pnpm dev` first. With `NODE_ENV=production`, `DATABASE_URL` is required.
 
-Each client gets 10 logins per email every 15 minutes, right or wrong. The count is kept in memory, so several copies of the server count separately. A client is recognised by the address it connects from. Behind a proxy that is the proxy's address, so all clients share one count per email, and someone could use it up to keep a user from logging in.
+Each client gets 10 logins per email every 15 minutes, right or wrong. The count is kept in memory, so several copies of the server count separately. A client is recognised by the address it connects from, or by the first half of it for IPv6, because one IPv6 client usually has all the addresses that share it. Behind a proxy that is the proxy's address, so all clients share one count per email, and someone could use it up to keep a user from logging in.
 
 To protect an endpoint, add `RequireUser` or `RequireAdmin` from `src/core/auth.ts` as middleware. Its handler can then read `CurrentUser`.
 
