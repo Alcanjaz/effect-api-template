@@ -1,0 +1,31 @@
+info:
+  name: Sign up someone to delete
+  type: http
+  seq: 6
+
+http:
+  method: POST
+  url: "{{baseUrl}}/auth/signup"
+  body:
+    type: json
+    data: |-
+      {
+        "email": "delete-me-{{$guid}}@example.com",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 201) {
+          bru.setVar("userId", res.body.id);
+        }
+    - type: tests
+      code: |-
+        test("answers 201", function () {
+          expect(res.status).to.equal(201);
+        });
+
+docs: |-
+  Creates a new account each time and saves its id as `userId`, for **Delete a user**.

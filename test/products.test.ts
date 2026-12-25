@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { request } from "node:http"
-import { connect, createServer } from "node:net"
+import { connect } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, assert, describe, it, layer, vi } from "@effect/vitest"
@@ -624,14 +624,7 @@ describe("UPLOAD_DIR", () => {
 
   it.live("stops the server when it is missing, and is named", () =>
     Effect.gen(function* () {
-      const PORT = yield* Effect.callback<string>((resume) => {
-        const probe = createServer().listen(0, () => {
-          const address = probe.address()
-          const port = typeof address === "object" ? address?.port : undefined
-          probe.close(() => resume(Effect.succeed(String(port))))
-        })
-      })
-      const env = { ...production, PORT, JWT_SECRET: "a".repeat(32) }
+      const env = { ...production, JWT_SECRET: "a".repeat(32) }
       for (const setting of [{}, { UPLOAD_DIR: join(root, "missing") }]) {
         const { succeeded, output } = yield* run("src/main.ts", { ...env, ...setting })
         assert.isFalse(succeeded)
