@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url"
 import { NodeServices } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { PgliteClient } from "@effect/sql-pglite"
-import { Effect, Layer, Option, Predicate, type Redacted } from "effect"
+import { Data, Effect, Layer, Option, Predicate, type Redacted } from "effect"
 import { Migrator, type SqlClient, type SqlError } from "effect/sql"
 import { fromFileSystem } from "effect/sql/MigratorFileSystem"
 import { AppConfig } from "./config.ts"
@@ -14,7 +14,21 @@ const date = 1082
 /** Where development keeps its database, relative to where `pnpm dev` runs. */
 const developmentFolder = ".pglite"
 
-export const postgres = (url: Redacted.Redacted) => PgClient.layer({ url })
+export class InvalidDatabaseUrl extends Data.TaggedError("InvalidDatabaseUrl")<{
+  readonly message: string
+}> {}
+
+/**
+ * Connects when first used, so the server can start while the database is down. The driver
+ * does check the URL at once. Its error doesn't say which setting is wrong, so this one does.
+ */
+export const postgres = (url: Redacted.Redacted) =>
+  PgClient.layerFrom(
+    Effect.mapError(
+      PgClient.make({ url }),
+      ({ message }) => new InvalidDatabaseUrl({ message: `DATABASE_URL is invalid. ${message}` }),
+    ),
+  )
 
 /** Postgres running inside this process, saved in `dataDir` or kept in memory without one. */
 export const pglite = (dataDir?: string) =>
@@ -47,10 +61,8 @@ export const withMigrations = <E, R>(database: Layer.Layer<SqlClient.SqlClient, 
  */
 export const DatabaseLive = Layer.unwrap(
   Effect.map(AppConfig, ({ databaseUrl, development }) => {
-    const database: Layer.Layer<SqlClient.SqlClient, SqlError.SqlError> = Option.match(
-      databaseUrl,
-      { onNone: () => pglite(developmentFolder), onSome: postgres },
-    )
+    const database: Layer.Layer<SqlClient.SqlClient, InvalidDatabaseUrl | SqlError.SqlError> =
+      Option.match(databaseUrl, { onNone: () => pglite(developmentFolder), onSome: postgres })
     return development ? withMigrations(database) : database
   }),
 )

@@ -8,26 +8,8 @@ const Origin = Schema.String.check(
   ),
 )
 
-const sslModes = ["disable", "allow", "prefer", "require", "verify-ca", "verify-full"]
-
-const canDecode = (value: string) => {
-  try {
-    decodeURIComponent(value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-/** The driver only checks the URL when it first connects, so check it here at startup. */
-const isPostgresUrl = (value: string) => {
-  if (!/^postgres(ql)?:\/\//.test(value) || !URL.canParse(value)) return false
-  const { username, password, pathname, searchParams } = new URL(value)
-  return (
-    [username, password, pathname].every(canDecode) &&
-    searchParams.getAll("sslmode").every((mode) => sslModes.includes(mode))
-  )
-}
+/** Catches what isn't a Postgres URL at all. The driver checks the rest, in core/database.ts. */
+const isPostgresUrl = (value: string) => /^postgres(ql)?:\/\//.test(value) && URL.canParse(value)
 
 /** Holds a password, so it stays redacted and the message never repeats the value. */
 const DatabaseUrl = Config.schema(
