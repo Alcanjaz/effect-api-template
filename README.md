@@ -48,7 +48,7 @@ To protect an endpoint, add `RequireUser` or `RequireAdmin` from `src/core/auth.
 
 ## Request size
 
-A request body can be up to 100 KiB; a larger one gets a 413 without being read to the end. The limit is `defaultBodyLimit` in `src/core/http.ts`. To give one endpoint a different limit, annotate it, and make sure its group has the `RequestErrors` middleware:
+A request body can be up to 100 KiB; a larger one gets a 413 without being read to the end. A client that sends several megabytes before it reads anything may see a closed connection instead. The limit is `defaultBodyLimit` in `src/core/http.ts`. To give one endpoint a different limit, annotate it, and make sure its group has the `RequestErrors` middleware:
 
 ```ts
 HttpApiEndpoint.post("import", "/import", { payload }).annotate(

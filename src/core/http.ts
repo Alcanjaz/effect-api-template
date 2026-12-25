@@ -61,7 +61,9 @@ const clientErrorResponse = (
   }
   if (isBodyTooLarge(error)) {
     // Effect keeps reading and discarding the rest until the connection closes, which a client
-    // can delay long enough to send a gigabyte. Paused, it reads a little more at most.
+    // can delay long enough to send a gigabyte. Paused, it reads a little more at most. The
+    // price: a client that sends several megabytes before it reads anything sees its sending
+    // fail, and gets the 413 only if it still looks for an answer.
     NodeHttpServerRequest.toIncomingMessage(request).pause()
     const message = "The request body is larger than this endpoint accepts"
     return errorResponse(new BodyTooLarge({ message }), 413)
