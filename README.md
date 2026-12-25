@@ -21,6 +21,14 @@ The API runs on http://localhost:3000, with its docs at http://localhost:3000/do
 | `CORS_ORIGINS` | none                      | Comma-separated origins that browsers may call the API from                                                                                |
 | `UPLOAD_DIR`   | `.uploads` in development | Folder for product images. It must exist and the server must be able to write to it. Required unless `NODE_ENV` is unset or `development`  |
 
+## Try it by hand
+
+`bruno/` holds a request for every endpoint, for the [Bruno](https://www.usebruno.com) app (tested with version 4.4). Start the API with `pnpm dev`, then in Bruno choose **Open collection**, pick the `bruno/` folder and check that the `local` environment is selected.
+
+Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** needs an admin, which takes one extra step: its Docs tab says how.
+
+The collection has one folder per module. Its accounts and password are made up, and git tracks them, so don't put real ones there.
+
 ## Database
 
 Migrations are the numbered files in `migrations/`. Development and tests apply them on start. In production, run them before starting a new version:

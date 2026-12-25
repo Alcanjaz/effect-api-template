@@ -1,0 +1,31 @@
+info:
+  name: Delete a user
+  type: http
+  seq: 7
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/users/{{userId}}"
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers 204", function () {
+          if (res.status === 403) {
+            throw new Error("This account isn't an admin yet. See the Docs tab of Sign up the admin.");
+          }
+          expect(res.status).to.equal(204);
+        });
+
+docs: |-
+  Needs an admin. Send these first:
+
+  1. **Sign up the admin**, whose docs say how to make that account an admin. Without that step this answers 403.
+  2. **Log in as admin**
+  3. **Sign up someone to delete**, which saves the id to delete
+
+  Sending it twice answers 404, because the user is gone.
