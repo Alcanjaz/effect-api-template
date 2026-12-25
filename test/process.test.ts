@@ -26,16 +26,19 @@ describe("starting in production", () => {
       }),
     )
 
-    it.live(`${file} stops on an invalid DATABASE_URL, and names it but not its value`, () =>
-      Effect.gen(function* () {
-        const { succeeded, output } = yield* run(file, {
-          DATABASE_URL: "postgres://shop:hunter2@db.example:port/shop",
-        })
-        assert.isFalse(succeeded)
-        assert.include(output, "DATABASE_URL")
-        assert.notInclude(output, "hunter2")
-      }),
-    )
+    // The first is refused by core/config.ts, the second by the driver.
+    for (const host of ["db.example:port", "db.example:0"]) {
+      it.live(`${file} stops on a URL with ${host}, naming the setting but not its value`, () =>
+        Effect.gen(function* () {
+          const { succeeded, output } = yield* run(file, {
+            DATABASE_URL: `postgres://shop:hunter2@${host}/shop`,
+          })
+          assert.isFalse(succeeded)
+          assert.include(output, "DATABASE_URL")
+          assert.notInclude(output, "hunter2")
+        }),
+      )
+    }
   }
 })
 

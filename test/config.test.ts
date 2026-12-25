@@ -57,8 +57,6 @@ describe("config", () => {
         "hunter2",
         "mysql://shop:hunter2@db.example/shop",
         "postgres://shop:hunter2@db.example:port/shop",
-        "postgres://shop:hunter2%@db.example/shop",
-        "postgres://shop:hunter2@db.example/shop?sslmode=yes",
       ],
       (url) =>
         Effect.gen(function* () {

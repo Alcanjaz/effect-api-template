@@ -1,10 +1,17 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { inspect } from "node:util"
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Redacted } from "effect"
 import { SqlClient, SqlError } from "effect/sql"
-import { constraintViolation, migrate, pglite, withMigrations } from "../src/core/database.ts"
+import {
+  constraintViolation,
+  migrate,
+  pglite,
+  postgres,
+  withMigrations,
+} from "../src/core/database.ts"
 import { emptyDatabase, testDatabase, testServerUrl } from "./support.ts"
 
 const addUser = (email: string) =>
@@ -21,6 +28,26 @@ const emails = Effect.flatMap(
 /** The violation a query fails with. */
 const violationOf = <A, R>(query: Effect.Effect<A, SqlError.SqlError, R>) =>
   Effect.map(Effect.flip(query), constraintViolation)
+
+describe("the Postgres URL", () => {
+  it.live("is checked before connecting, naming the setting but not showing the password", () =>
+    Effect.forEach(
+      [
+        "postgres://shop:hunter2%@db.example/shop",
+        "postgres://shop:hunter2@db.example:0/shop",
+        "postgres://shop:hunter2@db.example/sh%00op",
+        "postgres://shop:hunter2@db.example/shop?sslmode=yes",
+        "postgres://shop:hunter2@db.example/shop?connect_timeout=10s",
+      ],
+      (url) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(Effect.scoped(Layer.build(postgres(Redacted.make(url)))))
+          assert.include(error.message, "DATABASE_URL is invalid")
+          assert.notInclude(inspect(error, { depth: null, showHidden: true }), "hunter2")
+        }),
+    ),
+  )
+})
 
 describe("migrations", () => {
   it.live("apply once, and change nothing when run again", () =>

@@ -4,7 +4,7 @@ import { SecureRandom } from "effect/crypto"
 import { HttpRouter, HttpServer } from "effect/http"
 import { SqlClient, type SqlError } from "effect/sql"
 import { AppConfig } from "../src/core/config.ts"
-import { pglite, postgres, withMigrations } from "../src/core/database.ts"
+import { type InvalidDatabaseUrl, pglite, postgres, withMigrations } from "../src/core/database.ts"
 
 /** Settings for a test, in place of the real environment. */
 export const testConfig = (env: Record<string, string> = {}) =>
@@ -44,7 +44,10 @@ export const temporaryDatabase = (serverUrl: string) => {
 }
 
 /** A new, empty database: PGlite in memory, or on the Postgres server in TEST_DATABASE_URL. */
-export const emptyDatabase: Layer.Layer<SqlClient.SqlClient, SqlError.SqlError> =
+export const emptyDatabase: Layer.Layer<
+  SqlClient.SqlClient,
+  InvalidDatabaseUrl | SqlError.SqlError
+> =
   testServerUrl === undefined
     ? pglite()
     : Layer.unwrap(
