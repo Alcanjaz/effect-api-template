@@ -27,4 +27,4 @@ docs: |-
 
   1. Stop `pnpm dev`, which is using the local database.
   2. Run `pnpm admin:grant admin@example.com`.
-  3. Start `pnpm dev` again. The restart ended all tokens, so log in again.
+  3. Start `pnpm dev` again. The restart ended all tokens, so send both **Log in** and **Log in as admin** again.
