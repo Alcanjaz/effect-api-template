@@ -1,0 +1,79 @@
+import { fileURLToPath } from "node:url"
+import { NodeServices } from "@effect/platform-node"
+import { PgClient } from "@effect/sql-pg"
+import { PgliteClient } from "@effect/sql-pglite"
+import { Effect, Layer, Option, Predicate, type Redacted } from "effect"
+import { Migrator, type SqlClient, type SqlError } from "effect/sql"
+import { fromFileSystem } from "effect/sql/MigratorFileSystem"
+import { AppConfig } from "./config.ts"
+
+// Postgres's own numbers for these types.
+const int8 = 20
+const date = 1082
+
+/** Where development keeps its database, relative to where `pnpm dev` runs. */
+const developmentFolder = ".pglite"
+
+export const postgres = (url: Redacted.Redacted) => PgClient.layer({ url })
+
+/** Postgres running inside this process, saved in `dataDir` or kept in memory without one. */
+export const pglite = (dataDir?: string) =>
+  PgliteClient.layer({
+    ...(dataDir === undefined ? {} : { dataDir }),
+    // Read these types the way the Postgres driver does, so code behaves the same on both.
+    parsers: {
+      [int8]: (value: string) => BigInt(value),
+      [date]: (value: string) => value,
+    },
+  })
+
+/**
+ * Applies the files in `migrations/` that haven't run yet, and returns them.
+ *
+ * Only files numbered above the last applied one run, so a new file always takes the highest
+ * number. They all run in one transaction: if one fails, none are applied.
+ */
+export const migrate = Migrator.make({})({
+  loader: fromFileSystem(fileURLToPath(new URL("../../migrations", import.meta.url))),
+}).pipe(Effect.provide(NodeServices.layer))
+
+/** Migrates before anything that uses the database starts. */
+export const withMigrations = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) =>
+  Layer.effectDiscard(migrate).pipe(Layer.provideMerge(database))
+
+/**
+ * The database the settings ask for. Development migrates it on start; anywhere else that is a
+ * separate step, `pnpm db:migrate`.
+ */
+export const DatabaseLive = Layer.unwrap(
+  Effect.map(AppConfig, ({ databaseUrl, development }) => {
+    const database: Layer.Layer<SqlClient.SqlClient, SqlError.SqlError> = Option.match(
+      databaseUrl,
+      { onNone: () => pglite(developmentFolder), onSome: postgres },
+    )
+    return development ? withMigrations(database) : database
+  }),
+)
+
+const violations: Record<string, "unique" | "reference" | "range"> = {
+  "23505": "unique",
+  "23503": "reference",
+  // What ON DELETE RESTRICT raises since Postgres 18.
+  "23001": "reference",
+  "23514": "range",
+}
+
+/**
+ * Which rule of the database a query broke, if that is why it failed.
+ *
+ * Effect gives unique violations their own reason but puts the others under one, so this
+ * reads the Postgres error code.
+ */
+export const constraintViolation = ({ reason }: SqlError.SqlError) => {
+  const { cause } = reason
+  if (!Predicate.hasProperty(cause, "code") || !Predicate.hasProperty(cause, "constraint")) {
+    return undefined
+  }
+  const kind = violations[String(cause.code)]
+  return kind === undefined ? undefined : { kind, constraint: String(cause.constraint) }
+}

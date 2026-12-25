@@ -1,5 +1,6 @@
+import { createServer, type Socket } from "node:net"
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Redacted, Schema } from "effect"
 import { HttpBody, HttpClient } from "effect/http"
 import {
   HttpApi,
@@ -11,9 +12,10 @@ import {
 import { Api } from "../src/api.ts"
 import { apiId, groupApi } from "../src/core/group-api.ts"
 import { RequestErrors } from "../src/core/errors.ts"
+import { postgres } from "../src/core/database.ts"
 import { HealthHandlers } from "../src/core/health.ts"
 import { serveApi } from "../src/core/http.ts"
-import { serverAddress, testServer } from "./support.ts"
+import { serverAddress, testDatabase, testServer } from "./support.ts"
 
 class TeapotEmpty extends Schema.TaggedError<TeapotEmpty, { readonly brand: unique symbol }>()(
   "TeapotEmpty",
@@ -55,13 +57,22 @@ const UndeclaredHandlers = HttpApiBuilder.group(
 const failingRoutes = serveApi(HttpApi.make(apiId).add(FailingGroup, UndeclaredGroup)).pipe(
   Layer.provide([FailingHandlers, UndeclaredHandlers]),
 )
-const appRoutes = serveApi(Api).pipe(Layer.provide(HealthHandlers))
+const routesWith = (database: typeof testDatabase) =>
+  serveApi(Api).pipe(Layer.provide(HealthHandlers), Layer.provide(database))
+const appRoutes = routesWith(testDatabase)
 
 layer(testServer(appRoutes))("the API", (it) => {
   it.effect("reports that it is alive", () =>
     Effect.gen(function* () {
       const client = yield* HttpApiClient.make(Api)
       assert.deepStrictEqual(yield* client.health.live(), { status: "ok" })
+    }),
+  )
+
+  it.effect("reports that it is ready when the database answers", () =>
+    Effect.gen(function* () {
+      const client = yield* HttpApiClient.make(Api)
+      assert.deepStrictEqual(yield* client.health.ready(), { status: "ok" })
     }),
   )
 
@@ -181,6 +192,59 @@ layer(testServer(failingRoutes, { logs }))("errors", (it) => {
       assert.propertyVal(yield* response.json, "_tag", "InvalidRequest")
     }),
   )
+})
+
+/** Asks a server whose database is on this port, and returns what it answered and logged. */
+const healthWithDatabaseOn = (port: number) => {
+  const lines: Array<string> = []
+  const url = Redacted.make(`postgres://shop:hunter2@127.0.0.1:${port}/shop`)
+  return Effect.gen(function* () {
+    const ready = yield* HttpClient.get("/health/ready")
+    const live = yield* HttpClient.get("/health/live")
+    return { ready: ready.status, body: yield* ready.json, live: live.status, logs: lines.join() }
+  }).pipe(Effect.provide(testServer(routesWith(postgres(url)), { logs: lines })))
+}
+
+/** A port that accepts connections and never says anything, or one that refuses them. */
+const silentPort = (accepts: boolean) =>
+  Effect.acquireRelease(
+    Effect.callback<{ port: number; close: () => void }>((resume) => {
+      const sockets = new Set<Socket>()
+      const server = createServer((socket) => void sockets.add(socket))
+      const close = () => {
+        server.close()
+        for (const socket of sockets) socket.destroy()
+      }
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address()
+        const port = typeof address === "object" && address !== null ? address.port : 0
+        if (!accepts) close()
+        resume(Effect.succeed({ port, close }))
+      })
+    }),
+    ({ close }) => Effect.sync(close),
+  )
+
+describe("without a database", () => {
+  for (const [state, accepts] of [
+    ["refuses connections", false],
+    ["never answers", true],
+  ] as const) {
+    it.live(`is alive but not ready when the database ${state}`, () =>
+      Effect.gen(function* () {
+        const { port } = yield* silentPort(accepts)
+        const { ready, body, live, logs: lines } = yield* healthWithDatabaseOn(port)
+        assert.strictEqual(ready, 503)
+        assert.deepStrictEqual(body, {
+          _tag: "DatabaseUnavailable",
+          message: "The database is not answering",
+        })
+        assert.strictEqual(live, 200)
+        assert.include(lines, "The database didn't answer")
+        assert.notInclude(lines, "hunter2")
+      }),
+    )
+  }
 })
 
 const allowedOrigin = (path: string, origin: string, corsOrigins?: string) =>
