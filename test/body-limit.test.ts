@@ -193,6 +193,20 @@ layer(testServer(limitedRoutes))("the body limit", (it) => {
     }),
   )
 
+  it.effect("answers and stops reading an upload that isn't a valid form", () =>
+    Effect.gen(function* () {
+      for (const [contentType, start] of [
+        ["multipart/form-data; boundary=x", "--x\r\nno headers here\r\n\r\n"],
+        ["multipart/form-data", ""],
+      ] as const) {
+        const { answer, sent } = yield* sendForever("content-length", "/upload", contentType, start)
+        assert.match(answer, /^HTTP\/1\.1 400 /)
+        assert.include(answer, "The multipart form could not be read")
+        assert.isBelow(sent, 32 * 1024 ** 2)
+      }
+    }),
+  )
+
   it.effect("lets an upload endpoint take a 5 MB file, and refuses a larger body", () =>
     Effect.gen(function* () {
       assert.strictEqual((yield* post("/upload", upload(imageSize))).status, 204)

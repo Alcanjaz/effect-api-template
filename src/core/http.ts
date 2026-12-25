@@ -42,11 +42,14 @@ const errorResponse = (
 
 const pathOf = (request: HttpServerRequest.HttpServerRequest) => request.url.split("?")[0]
 
+/** The names of a multipart upload's limits. Any other failure of one is not about size. */
+const multipartLimits = new Set(["FileTooLarge", "FieldTooLarge", "BodyTooLarge", "TooManyParts"])
+
 const isBodyTooLarge = (error: unknown) =>
   (HttpServerError.isHttpServerError(error) &&
     error.reason._tag === "RequestParseError" &&
     error.reason.reason === "BodyTooLarge") ||
-  (Multipart.isMultipartError(error) && error.reason._tag === "BodyTooLarge")
+  (Multipart.isMultipartError(error) && multipartLimits.has(error.reason._tag))
 
 /** The response for a failure the client caused, or undefined for anything unexpected. */
 const clientErrorResponse = (
@@ -67,6 +70,10 @@ const clientErrorResponse = (
     NodeHttpServerRequest.toIncomingMessage(request).pause()
     const message = "The request body is larger than this endpoint accepts"
     return errorResponse(new BodyTooLarge({ message }), 413)
+  }
+  if (Multipart.isMultipartError(error) && error.reason._tag === "Parse") {
+    const message = "The multipart form could not be read"
+    return errorResponse(new InvalidRequest({ message }), 400)
   }
   if (HttpServerError.isHttpServerError(error)) {
     if (error.reason._tag === "RouteNotFound") {
