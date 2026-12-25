@@ -46,6 +46,17 @@ Each client gets 10 logins per email every 15 minutes, right or wrong. The count
 
 To protect an endpoint, add `RequireUser` or `RequireAdmin` from `src/core/auth.ts` as middleware. Its handler can then read `CurrentUser`.
 
+## Request size
+
+A request body can be up to 100 KiB; a larger one gets a 413 without being read to the end. A client that sends several megabytes before it reads anything may see a closed connection instead. The limit is `defaultBodyLimit` in `src/core/http.ts`. To give one endpoint a different limit, annotate it, and make sure its group has the `RequestErrors` middleware:
+
+```ts
+HttpApiEndpoint.post("import", "/import", { payload }).annotate(
+  HttpIncomingMessage.MaxBodySize,
+  ByteSize.mebibytes(1),
+)
+```
+
 ## Work on it
 
 ```bash
