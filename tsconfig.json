@@ -25,5 +25,5 @@
       }
     ]
   },
-  "include": ["src", "test", "*.ts"]
+  "include": ["src", "migrations", "test", "*.ts"]
 }
