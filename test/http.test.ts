@@ -13,9 +13,9 @@ import { apiId, groupApi } from "../src/core/group-api.ts"
 import { RequestErrors } from "../src/core/errors.ts"
 import { HealthHandlers } from "../src/core/health.ts"
 import { serveApi } from "../src/core/http.ts"
-import { testServer } from "./support.ts"
+import { serverAddress, testServer } from "./support.ts"
 
-class TeapotEmpty extends Schema.TaggedError<TeapotEmpty>()(
+class TeapotEmpty extends Schema.TaggedError<TeapotEmpty, { readonly brand: unique symbol }>()(
   "TeapotEmpty",
   { message: Schema.String },
   { httpApiStatus: 409 },
@@ -40,8 +40,20 @@ const FailingHandlers = HttpApiBuilder.group(groupApi(FailingGroup), "failing", 
     .handle("typed", ({ payload }) => Effect.succeed(payload)),
 ).pipe(Layer.provide(RequestErrors.layer))
 
-const failingRoutes = serveApi(HttpApi.make(apiId).add(FailingGroup)).pipe(
-  Layer.provide(FailingHandlers),
+/** A group with input but without the RequestErrors middleware. */
+const UndeclaredGroup = HttpApiGroup.make("undeclared").add(
+  HttpApiEndpoint.post("undeclared", "/undeclared", {
+    payload: Schema.Struct({ quantity: Schema.Int }),
+  }),
+)
+const UndeclaredHandlers = HttpApiBuilder.group(
+  groupApi(UndeclaredGroup),
+  "undeclared",
+  (handlers) => handlers.handle("undeclared", () => Effect.void),
+)
+
+const failingRoutes = serveApi(HttpApi.make(apiId).add(FailingGroup, UndeclaredGroup)).pipe(
+  Layer.provide([FailingHandlers, UndeclaredHandlers]),
 )
 const appRoutes = serveApi(Api).pipe(Layer.provide(HealthHandlers))
 
@@ -72,6 +84,22 @@ layer(testServer(appRoutes))("the API", (it) => {
         _tag: "RouteNotFound",
         message: "No route for GET /nope",
       })
+    }),
+  )
+
+  it.effect("answers an undecodable URL with a 404, not a failure", () =>
+    Effect.gen(function* () {
+      const { port } = yield* serverAddress
+      const response = yield* Effect.promise(() => fetch(`http://127.0.0.1:${port}/%`))
+      assert.strictEqual(response.status, 404)
+      assert.propertyVal(yield* Effect.promise(() => response.json()), "_tag", "RouteNotFound")
+    }),
+  )
+
+  it.effect("answers HEAD wherever it answers GET", () =>
+    Effect.gen(function* () {
+      assert.strictEqual((yield* HttpClient.head("/health/live")).status, 200)
+      assert.strictEqual((yield* HttpClient.head("/nope")).status, 404)
     }),
   )
 })
@@ -121,6 +149,26 @@ layer(testServer(failingRoutes, { logs }))("errors", (it) => {
       const body = yield* response.json
       assert.propertyVal(body, "_tag", "InvalidRequest")
       assert.match(JSON.stringify(body), /"message":"payload\.quantity: /)
+    }),
+  )
+
+  it.effect("answers an unsupported content type in the error format", () =>
+    Effect.gen(function* () {
+      const response = yield* HttpClient.post("/typed", {
+        body: HttpBody.text("two", "text/plain"),
+      })
+      assert.strictEqual(response.status, 415)
+      assert.propertyVal(yield* response.json, "_tag", "UnsupportedMediaType")
+    }),
+  )
+
+  it.effect("treats a bad request as one even when a group forgets RequestErrors", () =>
+    Effect.gen(function* () {
+      const response = yield* HttpClient.post("/undeclared", {
+        body: HttpBody.jsonUnsafe({ quantity: "two" }),
+      })
+      assert.strictEqual(response.status, 400)
+      assert.propertyVal(yield* response.json, "_tag", "InvalidRequest")
     }),
   )
 

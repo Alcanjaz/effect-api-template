@@ -1,6 +1,6 @@
 import { NodeHttpServer } from "@effect/platform-node"
-import { ConfigProvider, Layer, Logger } from "effect"
-import { HttpRouter } from "effect/http"
+import { ConfigProvider, Effect, Layer, Logger } from "effect"
+import { HttpRouter, HttpServer } from "effect/http"
 import { AppConfig } from "../src/core/config.ts"
 
 /** Settings for a test, in place of the real environment. */
@@ -21,3 +21,10 @@ export const testServer = <A, E, R>(
     Layer.provide(testConfig(options.env)),
     Layer.provide(captureLogs(options.logs ?? [])),
   )
+
+/** The test server's port, for requests that HttpClient would clean up before sending. */
+export const serverAddress = Effect.gen(function* () {
+  const { address } = yield* HttpServer.HttpServer
+  if (address._tag === "UnixPathAddress") return yield* Effect.die("the test server has no port")
+  return address
+})

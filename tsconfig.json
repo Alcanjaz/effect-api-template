@@ -21,11 +21,7 @@
         "name": "@effect/language-service",
         // The HTTP, SQL and crypto modules are all tagged unstable, and we use them on purpose.
         // Every effect package is pinned to one exact version instead.
-        "diagnosticSeverity": {
-          "unstableApiUsage": "off",
-          // Error classes are already told apart by their _tag.
-          "schemaClassMissingBrand": "off"
-        }
+        "diagnosticSeverity": { "unstableApiUsage": "off" }
       }
     ]
   },

@@ -9,7 +9,7 @@ export const apiId = "api"
  * without importing the full API. That is what lets modules be deleted freely.
  *
  * Middleware belongs on the group for the same reason. A group whose endpoints take input
- * needs `.middleware(RequestErrors)`, or a bad request gets an empty 400.
+ * should add `.middleware(RequestErrors)`, so its docs and client include that error.
  */
 export const groupApi = <Group extends HttpApiGroup.Constraint>(group: Group) =>
   HttpApi.make(apiId).add(group)
