@@ -1,0 +1,31 @@
+info:
+  name: Change a product
+  type: http
+  seq: 5
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/products/{{productId}}"
+  body:
+    type: json
+    data: |-
+      {
+        "priceCents": 1499
+      }
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers 200", function () {
+          if (res.status === 401 || res.status === 403) {
+            throw new Error("Log in as admin first. See the Docs tab of Sign up the admin.");
+          }
+          expect(res.status).to.equal(200);
+        });
+
+docs: |-
+  Needs an admin. Takes a `name`, a `priceCents` or both, and refuses anything else.
