@@ -1,6 +1,0 @@
-{
-    "env" : {
-        "MONGO_ATLAS_PW": "Your admin user password here",
-        "JWT_KEY": "secret"
-    }
-}

@@ -1,0 +1,56 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "rules": {
+    "typescript/no-floating-promises": "error",
+    "no-underscore-dangle": ["error", { "allow": ["_tag"] }]
+  },
+  "overrides": [
+    {
+      "files": ["test/**"],
+      "rules": {
+        // `layer(...)("name", (it) => ...)` hands each block its own `it`.
+        "no-shadow": ["error", { "allow": ["it"] }]
+      }
+    },
+    {
+      "files": ["src/core/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/modules/**", "**/api.ts", "**/server.ts", "**/main.ts"],
+                "message": "core/ is shared by every project, so it can't depend on the modules."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/modules/users/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/products/**",
+                  "**/orders/**",
+                  "**/api.ts",
+                  "**/server.ts",
+                  "**/main.ts"
+                ],
+                "message": "users/ stays when the example modules are deleted, so it can't depend on them."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

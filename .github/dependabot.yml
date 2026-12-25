@@ -1,0 +1,22 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Effect's packages have to stay on one version.
+      effect:
+        patterns: ["effect", "@effect/*"]
+        exclude-patterns: ["@effect/tsgo"]
+      # @effect/tsgo supports only certain versions of the other three.
+      type-and-lint-tools:
+        patterns: ["@effect/tsgo", "tsrs", "oxlint", "typescript"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
