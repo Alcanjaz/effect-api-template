@@ -1,6 +1,6 @@
 # effect-api-template
 
-A REST API template built on [Effect](https://effect.website) and Postgres, with a small shop as the worked example. It is a rewrite of a 2018 Express and MongoDB tutorial project, and still in progress: today it has the server, database, API docs and checks, but no shop endpoints yet.
+A REST API template built on [Effect](https://effect.website) and Postgres, with a small shop as the worked example. It is a rewrite of a 2018 Express and MongoDB tutorial project, and still in progress: today it has the server, database, user accounts, API docs and checks, but no products or orders yet.
 
 ## Run it
 
@@ -13,11 +13,12 @@ pnpm dev
 
 The API runs on http://localhost:3000, with its docs at http://localhost:3000/docs. There is no database to set up: development uses [PGlite](https://pglite.dev), which is Postgres running inside Node, and keeps its data in `.pglite/`. Delete that folder to start again.
 
-| Setting        | Default | What it does                                                                                                             |
-| -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `PORT`         | `3000`  | Port the server listens on                                                                                               |
-| `DATABASE_URL` | none    | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development` |
-| `CORS_ORIGINS` | none    | Comma-separated origins that browsers may call the API from                                                              |
+| Setting        | Default                  | What it does                                                                                                                               |
+| -------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`         | `3000`                   | Port the server listens on                                                                                                                 |
+| `DATABASE_URL` | none                     | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
+| `JWT_SECRET`   | generated in development | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
+| `CORS_ORIGINS` | none                     | Comma-separated origins that browsers may call the API from                                                                                |
 
 ## Database
 
@@ -28,6 +29,22 @@ DATABASE_URL=postgres://... pnpm db:migrate
 ```
 
 Give a new migration the highest number. One numbered below the last applied migration is skipped without a warning.
+
+## Users
+
+Sign up with `POST /auth/signup` and log in with `POST /auth/login`. Login returns an access token, valid for one hour, to send as `Authorization: Bearer <token>`. In development, tokens also stop working when the server restarts, because it generates a new `JWT_SECRET`. Set one yourself to avoid that.
+
+Nobody can sign up as an admin. Sign up normally, then run:
+
+```bash
+pnpm admin:grant ada@example.com
+```
+
+This uses the database in `DATABASE_URL`, or the local one in `.pglite/` when that isn't set, and says which one it changed. Only one program can use the local database at a time, so stop `pnpm dev` first. With `NODE_ENV=production`, `DATABASE_URL` is required.
+
+Each client gets 10 logins per email every 15 minutes, right or wrong. The count is kept in memory, so several copies of the server count separately. A client is recognised by the address it connects from. Behind a proxy that is the proxy's address, so all clients share one count per email, and someone could use it up to keep a user from logging in.
+
+To protect an endpoint, add `RequireUser` or `RequireAdmin` from `src/core/auth.ts` as middleware. Its handler can then read `CurrentUser`.
 
 ## Work on it
 

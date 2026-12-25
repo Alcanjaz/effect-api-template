@@ -3,12 +3,14 @@ import { ConfigProvider, Effect, Layer, Logger, Redacted } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { HttpRouter, HttpServer } from "effect/http"
 import { SqlClient, type SqlError } from "effect/sql"
-import { AppConfig } from "../src/core/config.ts"
-import { type InvalidDatabaseUrl, pglite, postgres, withMigrations } from "../src/core/database.ts"
+import { AppConfig, JwtSecret } from "../src/core/config.ts"
+import { pglite, postgres, withMigrations } from "../src/core/database.ts"
 
 /** Settings for a test, in place of the real environment. */
 export const testConfig = (env: Record<string, string> = {}) =>
-  AppConfig.layer.pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))))
+  Layer.mergeAll(AppConfig.layer, JwtSecret.layer).pipe(
+    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+  )
 
 /** Collects log lines as JSON, so tests can read what was logged. */
 export const captureLogs = (lines: Array<string>) =>
@@ -43,11 +45,10 @@ export const temporaryDatabase = (serverUrl: string) => {
   ).pipe(Effect.map((url) => url.href))
 }
 
+type DatabaseError = Layer.Error<ReturnType<typeof postgres> | ReturnType<typeof pglite>>
+
 /** A new, empty database: PGlite in memory, or on the Postgres server in TEST_DATABASE_URL. */
-export const emptyDatabase: Layer.Layer<
-  SqlClient.SqlClient,
-  InvalidDatabaseUrl | SqlError.SqlError
-> =
+export const emptyDatabase: Layer.Layer<SqlClient.SqlClient, DatabaseError> =
   testServerUrl === undefined
     ? pglite()
     : Layer.unwrap(
