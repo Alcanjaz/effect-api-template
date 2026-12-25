@@ -10,6 +10,7 @@
     "dev": "node --watch src/main.ts",
     "start": "NODE_ENV=production node src/main.ts",
     "db:migrate": "NODE_ENV=production node src/migrate.ts",
+    "admin:grant": "node src/admin-grant.ts",
     "test": "vitest run",
     "check": "pnpm run format:check && pnpm run lint && pnpm run typecheck",
     "format": "oxfmt .",

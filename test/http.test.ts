@@ -13,8 +13,8 @@ import { Api } from "../src/api.ts"
 import { apiId, groupApi } from "../src/core/group-api.ts"
 import { RequestErrors } from "../src/core/errors.ts"
 import { postgres } from "../src/core/database.ts"
-import { HealthHandlers } from "../src/core/health.ts"
 import { serveApi } from "../src/core/http.ts"
+import { Routes } from "../src/server.ts"
 import { serverAddress, testDatabase, testServer } from "./support.ts"
 
 class TeapotEmpty extends Schema.TaggedError<TeapotEmpty, { readonly brand: unique symbol }>()(
@@ -57,9 +57,7 @@ const UndeclaredHandlers = HttpApiBuilder.group(
 const failingRoutes = serveApi(HttpApi.make(apiId).add(FailingGroup, UndeclaredGroup)).pipe(
   Layer.provide([FailingHandlers, UndeclaredHandlers]),
 )
-const routesWith = (database: typeof testDatabase) =>
-  serveApi(Api).pipe(Layer.provide(HealthHandlers), Layer.provide(database))
-const appRoutes = routesWith(testDatabase)
+const appRoutes = Routes.pipe(Layer.provide(testDatabase))
 
 layer(testServer(appRoutes))("the API", (it) => {
   it.effect("reports that it is alive", () =>
@@ -202,7 +200,7 @@ const healthWithDatabaseOn = (port: number) => {
     const ready = yield* HttpClient.get("/health/ready")
     const live = yield* HttpClient.get("/health/live")
     return { ready: ready.status, body: yield* ready.json, live: live.status, logs: lines.join() }
-  }).pipe(Effect.provide(testServer(routesWith(postgres(url)), { logs: lines })))
+  }).pipe(Effect.provide(testServer(Routes.pipe(Layer.provide(postgres(url))), { logs: lines })))
 }
 
 /** A port that accepts connections and never says anything, or one that refuses them. */
