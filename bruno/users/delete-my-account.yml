@@ -1,0 +1,25 @@
+info:
+  name: Delete my account
+  type: http
+  seq: 8
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/users/me"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 204) {
+          bru.deleteVar("token");
+        }
+    - type: tests
+      code: |-
+        test("answers 204", function () {
+          expect(res.status).to.equal(204);
+        });
+
+docs: |-
+  Deletes the account from **Log in**. Sign up and log in again to go on.

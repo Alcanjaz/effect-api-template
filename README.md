@@ -46,6 +46,14 @@ Each client gets 10 logins per email every 15 minutes, right or wrong. The count
 
 To protect an endpoint, add `RequireUser` or `RequireAdmin` from `src/core/auth.ts` as middleware. Its handler can then read `CurrentUser`.
 
+## Try it by hand
+
+`bruno/` holds a request for every endpoint, for the [Bruno](https://www.usebruno.com) app (tested with version 4.4). Start the API with `pnpm dev`, then in Bruno choose **Open collection**, pick the `bruno/` folder and check that the `local` environment is selected.
+
+Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** needs an admin, which takes one extra step: its Docs tab says how.
+
+The collection has one folder per module. Its accounts and password are made up, and git tracks them, so don't put real ones there.
+
 ## Work on it
 
 ```bash

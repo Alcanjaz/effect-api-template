@@ -1,0 +1,30 @@
+info:
+  name: Sign up the admin
+  type: http
+  seq: 4
+
+http:
+  method: POST
+  url: "{{baseUrl}}/auth/signup"
+  body:
+    type: json
+    data: |-
+      {
+        "email": "{{adminEmail}}",
+        "password": "{{password}}"
+      }
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers 201, or 409 if the account exists", function () {
+          expect(res.status).to.be.oneOf([201, 409]);
+        });
+
+docs: |-
+  Creates an ordinary account. To make it an admin, once:
+
+  1. Stop `pnpm dev`, which is using the local database.
+  2. Run `pnpm admin:grant admin@example.com`.
+  3. Start `pnpm dev` again. The restart ended all tokens, so log in again.
