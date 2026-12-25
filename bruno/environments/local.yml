@@ -1,0 +1,10 @@
+name: local
+variables:
+  - name: baseUrl
+    value: http://localhost:3000
+  - name: email
+    value: ada@example.com
+  - name: adminEmail
+    value: admin@example.com
+  - name: password
+    value: made-up-password
