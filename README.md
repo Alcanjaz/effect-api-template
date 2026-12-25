@@ -25,7 +25,7 @@ The API runs on http://localhost:3000, with its docs at http://localhost:3000/do
 
 `bruno/` holds a request for every endpoint, for the [Bruno](https://www.usebruno.com) app (tested with version 4.4). Start the API with `pnpm dev`, then in Bruno choose **Open collection**, pick the `bruno/` folder and check that the `local` environment is selected.
 
-Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** needs an admin, which takes one extra step: its Docs tab says how.
+Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** and the requests that change products need an admin, which takes one extra step: the Docs tab of **Sign up the admin** says how.
 
 The collection has one folder per module. Its accounts and password are made up, and git tracks them, so don't put real ones there.
 
