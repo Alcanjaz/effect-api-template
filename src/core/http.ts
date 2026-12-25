@@ -1,11 +1,14 @@
-import { Cause, Clock, Effect, Layer } from "effect"
+import { NodeHttpServerRequest } from "@effect/platform-node"
+import { ByteSize, Cause, Clock, Effect, Layer } from "effect"
 import { SecureRandom } from "effect/crypto"
 import {
+  HttpIncomingMessage,
   HttpMiddleware,
   HttpRouter,
   HttpServerError,
   HttpServerRequest,
   HttpServerResponse,
+  Multipart,
 } from "effect/http"
 import {
   type HttpApi,
@@ -16,6 +19,7 @@ import {
 } from "effect/http-api"
 import { AppConfig } from "./config.ts"
 import {
+  BodyTooLarge,
   InternalError,
   InvalidRequest,
   invalidRequest,
@@ -24,12 +28,25 @@ import {
   UnsupportedMediaType,
 } from "./errors.ts"
 
+/**
+ * The largest request body an endpoint accepts, unless it sets its own limit (see
+ * `RequestErrors`). Effect has none by default. It doesn't cover a handler that reads
+ * `request.stream`, or a payload declared as a byte or NDJSON stream.
+ */
+export const defaultBodyLimit = ByteSize.kibibytes(100)
+
 const errorResponse = (
   error: { readonly _tag: string; readonly message: string },
   status: number,
 ) => HttpServerResponse.jsonUnsafe({ _tag: error._tag, message: error.message }, { status })
 
 const pathOf = (request: HttpServerRequest.HttpServerRequest) => request.url.split("?")[0]
+
+const isBodyTooLarge = (error: unknown) =>
+  (HttpServerError.isHttpServerError(error) &&
+    error.reason._tag === "RequestParseError" &&
+    error.reason.reason === "BodyTooLarge") ||
+  (Multipart.isMultipartError(error) && error.reason._tag === "BodyTooLarge")
 
 /** The response for a failure the client caused, or undefined for anything unexpected. */
 const clientErrorResponse = (
@@ -41,6 +58,13 @@ const clientErrorResponse = (
   const error = reason?._tag === "Die" ? reason.defect : reason?.error
   if (HttpApiError.HttpApiSchemaError.is(error) && isRequestFault(error)) {
     return errorResponse(invalidRequest(error), 400)
+  }
+  if (isBodyTooLarge(error)) {
+    // Effect keeps reading and discarding the rest until the connection closes, which a client
+    // can delay long enough to send a gigabyte. Paused, it reads a little more at most.
+    NodeHttpServerRequest.toIncomingMessage(request).pause()
+    const message = "The request body is larger than this endpoint accepts"
+    return errorResponse(new BodyTooLarge({ message }), 413)
   }
   if (HttpServerError.isHttpServerError(error)) {
     if (error.reason._tag === "RouteNotFound") {
@@ -104,6 +128,7 @@ const RequestContext = HttpRouter.middleware(
           ),
         ),
         Effect.annotateLogs({ requestId }),
+        Effect.provideService(HttpIncomingMessage.MaxBodySize, defaultBodyLimit),
       )
     }),
   { global: true },
