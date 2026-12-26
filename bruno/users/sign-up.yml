@@ -24,3 +24,5 @@ runtime:
 
 docs: |-
   Creates the account the other requests use. Answers 409 if it already exists, which is fine: log in.
+
+  You get 20 signups an hour, also counting those. After that this answers 429, until the time passes or the server restarts.

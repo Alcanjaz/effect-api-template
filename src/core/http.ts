@@ -153,6 +153,16 @@ const Cors = Layer.unwrap(
   ),
 )
 
+/**
+ * Makes `request.remoteAddress` the client's own address when a proxy in TRUSTED_PROXIES passed
+ * the request on. Anyone else can put anything in X-Forwarded-For, so theirs is ignored.
+ */
+const ClientAddress = Layer.unwrap(
+  Effect.map(AppConfig, ({ trustedProxies }) =>
+    HttpRouter.middleware(HttpMiddleware.xForwardedHeaders({ trustedProxies }), { global: true }),
+  ),
+)
+
 /** Serves an API with its docs and everything all endpoints share. */
 export const serveApi = <Id extends string, Groups extends HttpApiGroup.Constraint>(
   api: HttpApi.HttpApi<Id, Groups>,
@@ -161,5 +171,6 @@ export const serveApi = <Id extends string, Groups extends HttpApiGroup.Constrai
     HttpApiBuilder.layer(api, { openapiPath: "/openapi.json" }),
     HttpApiScalar.layer(api, { path: "/docs" }),
     Cors,
+    ClientAddress,
     RequestContext,
   )

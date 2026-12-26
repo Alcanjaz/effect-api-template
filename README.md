@@ -63,13 +63,14 @@ Every pull request is checked for format, lint and types, tested on PGlite and o
 
 The server checks these when it starts. If one is missing or invalid, it stops and names it.
 
-| Setting        | Default                   | What it does                                                                                                                               |
-| -------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PORT`         | `3000`                    | Port the server listens on                                                                                                                 |
-| `DATABASE_URL` | none                      | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
-| `JWT_SECRET`   | generated in development  | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
-| `CORS_ORIGINS` | none                      | Comma-separated origins that browsers may call the API from                                                                                |
-| `UPLOAD_DIR`   | `.uploads` in development | Folder for product images. It must exist and the server must be able to write to it. Required unless `NODE_ENV` is unset or `development`  |
+| Setting           | Default                   | What it does                                                                                                                               |
+| ----------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`            | `3000`                    | Port the server listens on                                                                                                                 |
+| `DATABASE_URL`    | none                      | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
+| `JWT_SECRET`      | generated in development  | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
+| `CORS_ORIGINS`    | none                      | Comma-separated origins that browsers may call the API from                                                                                |
+| `TRUSTED_PROXIES` | none                      | Comma-separated networks of your own proxies, such as `10.0.0.0/8`, or `192.0.2.1/32` for one address. See [Users](#users)                 |
+| `UPLOAD_DIR`      | `.uploads` in development | Folder for product images. It must exist and the server must be able to write to it. Required unless `NODE_ENV` is unset or `development`  |
 
 ## Try it by hand
 
@@ -91,7 +92,7 @@ docker run --detach --name api --publish 3000:3000 --stop-timeout 30 \
   --env UPLOAD_DIR=/uploads --volume uploads:/uploads api
 ```
 
-Inside a container, `localhost` is the container itself, so `DATABASE_URL` needs the database's real host name. The server speaks plain HTTP. Put a proxy that handles HTTPS in front of it.
+Inside a container, `localhost` is the container itself, so `DATABASE_URL` needs the database's real host name. The server speaks plain HTTP. Put a proxy that handles HTTPS in front of it, and set `TRUSTED_PROXIES` to the address it connects from.
 
 To make someone an admin, run `node src/admin-grant.ts <email>` the way the second command runs the migrations.
 
@@ -119,7 +120,9 @@ pnpm admin:grant ada@example.com
 
 This uses the database in `DATABASE_URL`, or the local one in `.pglite/` when that isn't set, and says which one it changed. Only one program can use the local database at a time, so stop `pnpm dev` first. With `NODE_ENV=production`, `DATABASE_URL` is required.
 
-Each client gets 10 logins per email every 15 minutes, right or wrong. The count is kept in memory, so several copies of the server count separately. A client is recognised by the address it connects from, or by the first half of it for IPv6, because one IPv6 client usually has all the addresses that share it. Behind a proxy that is the proxy's address, so all clients share one count per email, and someone could use it up to keep a user from logging in.
+Each client gets 10 logins per email and 100 in all every 15 minutes, right or wrong, and 20 signups an hour, also counting emails that are taken. After that it gets a 429. The numbers are in `src/modules/users/limits.ts`. The counts are kept in memory, so several copies of the server count separately.
+
+A client is recognised by the address it connects from, or by the first half of it for IPv6, because one IPv6 client usually has all the addresses that share it. Behind a proxy that is the proxy's address, so without `TRUSTED_PROXIES` all clients share one count, and someone could use it up to keep everyone else out. With it, the server takes the client's address from the `X-Forwarded-For` header, but only when the connection comes from one of those networks. The proxy has to add the address it sees to that header, or replace the header with it. List only proxies you run: whoever connects from a trusted network can claim any address.
 
 To protect an endpoint, add `RequireUser` or `RequireAdmin` from `src/core/auth.ts` as middleware. Its handler can then read `CurrentUser`.
 

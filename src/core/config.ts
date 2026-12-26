@@ -1,11 +1,21 @@
-import { Config, Context, Effect, Layer, Option, Redacted, Schema } from "effect"
+import { Config, Context, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
 import { SecureRandom } from "effect/crypto"
+import { IpNetwork } from "effect/net"
 
 const isOrigin = (value: string) => URL.canParse(value) && new URL(value).origin === value
 
 const Origin = Schema.String.check(
   Schema.makeFilter((value: string) =>
     isOrigin(value) ? undefined : "must be an origin such as https://example.com, with no path",
+  ),
+)
+
+/** An address without a size is refused, so that nobody trusts more or less than they meant to. */
+const Network = Schema.String.check(
+  Schema.makeFilter((value: string) =>
+    Result.isSuccess(IpNetwork.fromString(value))
+      ? undefined
+      : "must be a network such as 10.0.0.0/8, or 192.0.2.1/32 for one address",
   ),
 )
 
@@ -44,6 +54,8 @@ export class AppConfig extends Context.Service<
   {
     readonly port: number
     readonly corsOrigins: ReadonlyArray<string>
+    /** The networks of our own proxies, whose X-Forwarded-For header is believed. */
+    readonly trustedProxies: ReadonlyArray<IpNetwork.IpNetwork>
     readonly development: boolean
     readonly production: boolean
     /** None only in development, where the database is a local PGlite folder instead. */
@@ -56,6 +68,10 @@ export class AppConfig extends Context.Service<
       const { env, ...settings } = yield* Config.all({
         port: Config.Port("PORT").pipe(Config.withDefault(3000)),
         corsOrigins: Config.Array(Origin, "CORS_ORIGINS").pipe(Config.withDefault([])),
+        trustedProxies: Config.Array(Network, "TRUSTED_PROXIES").pipe(
+          Config.withDefault([]),
+          Config.map((networks) => networks.map((network) => IpNetwork.fromStringUnsafe(network))),
+        ),
         env: Environment,
       })
       const development = env === "development"
