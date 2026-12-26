@@ -1,0 +1,25 @@
+info:
+  name: Delete a product
+  type: http
+  seq: 6
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/products/{{productId}}"
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers 204", function () {
+          if (res.status === 401 || res.status === 403) {
+            throw new Error("Log in as admin first. See the Docs tab of Sign up the admin.");
+          }
+          expect(res.status).to.equal(204);
+        });
+
+docs: |-
+  Needs an admin. Deletes the product from **Create a product**, and its image. Sending it twice answers 404.

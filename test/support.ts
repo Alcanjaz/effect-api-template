@@ -1,15 +1,22 @@
+import { execFile } from "node:child_process"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { resolve } from "node:path"
 import { NodeHttpServer } from "@effect/platform-node"
 import { ConfigProvider, Effect, Layer, Logger, Redacted } from "effect"
 import { SecureRandom } from "effect/crypto"
-import { HttpRouter, HttpServer } from "effect/http"
+import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http"
+import { HttpApiClient } from "effect/http-api"
 import { SqlClient, type SqlError } from "effect/sql"
+import { Api } from "../src/api.ts"
 import { AppConfig, JwtSecret } from "../src/core/config.ts"
 import { pglite, postgres, withMigrations } from "../src/core/database.ts"
+import { grantAdmin } from "../src/modules/users/users.ts"
 
-/** Settings for a test, in place of the real environment. */
+/** Settings for a test, in place of the real environment, also for what modules read themselves. */
 export const testConfig = (env: Record<string, string> = {}) =>
   Layer.mergeAll(AppConfig.layer, JwtSecret.layer).pipe(
-    Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+    Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
   )
 
 /** Collects log lines as JSON, so tests can read what was logged. */
@@ -65,7 +72,7 @@ export const testServer = <A, E, R>(
 ) =>
   HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(
     Layer.provideMerge(NodeHttpServer.layerTest),
-    Layer.provide(testConfig(options.env)),
+    Layer.provide(testConfig({ UPLOAD_DIR: tmpdir(), ...options.env })),
     Layer.provide(captureLogs(options.logs ?? [])),
   )
 
@@ -75,3 +82,47 @@ export const serverAddress = Effect.gen(function* () {
   if (address._tag === "UnixPathAddress") return yield* Effect.die("the test server has no port")
   return address
 })
+
+/** A new account of the served API, and a typed client logged in to it. */
+export const account = Effect.fnUntraced(function* (email: string, role: "user" | "admin") {
+  const payload = { email, password: Redacted.make("correct horse") }
+  const { auth } = yield* HttpApiClient.make(Api)
+  const user = yield* auth.signup({ payload })
+  if (role === "admin") yield* grantAdmin(email)
+  const { accessToken } = yield* auth.login({ payload })
+  const client = yield* HttpApiClient.make(Api, {
+    transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(accessToken)),
+  })
+  return { user, accessToken, client }
+})
+
+/** Asks the system for a port, since the config refuses `PORT=0`. */
+const freePort = Effect.callback<string>((resume) => {
+  const server = createServer().listen(0, () => {
+    const address = server.address()
+    const port = typeof address === "object" ? address?.port : undefined
+    server.close(() => resume(Effect.succeed(String(port))))
+  })
+})
+
+/** Runs one of our programs until it exits, in production unless `env` says otherwise. */
+export const run = (
+  file: string,
+  env: Record<string, string>,
+  options: { readonly args?: ReadonlyArray<string>; readonly cwd?: string } = {},
+) =>
+  Effect.flatMap(freePort, (PORT) =>
+    Effect.callback<{ readonly succeeded: boolean; readonly output: string }>((resume) => {
+      const child = execFile(
+        process.execPath,
+        [resolve(file), ...(options.args ?? [])],
+        {
+          cwd: options.cwd,
+          env: { PATH: process.env["PATH"], NODE_ENV: "production", PORT, ...env },
+        },
+        (error, stdout, stderr) =>
+          resume(Effect.succeed({ succeeded: error === null, output: stdout + stderr })),
+      )
+      return Effect.sync(() => child.kill())
+    }),
+  )

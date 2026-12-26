@@ -1,44 +1,11 @@
-import { execFile } from "node:child_process"
 import { existsSync, mkdtempSync, rmSync } from "node:fs"
-import { createServer } from "node:net"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Redacted } from "effect"
 import { SqlClient } from "effect/sql"
 import { pglite, postgres, withMigrations } from "../src/core/database.ts"
-import { temporaryDatabase, testServerUrl } from "./support.ts"
-
-/** Asks the system for a port, since the config refuses `PORT=0`. */
-const freePort = Effect.callback<string>((resume) => {
-  const server = createServer().listen(0, () => {
-    const address = server.address()
-    const port = typeof address === "object" ? address?.port : undefined
-    server.close(() => resume(Effect.succeed(String(port))))
-  })
-})
-
-/** Runs one of our programs until it exits, in production unless `env` says otherwise. */
-const run = (
-  file: string,
-  env: Record<string, string>,
-  options: { readonly args?: ReadonlyArray<string>; readonly cwd?: string } = {},
-) =>
-  Effect.flatMap(freePort, (PORT) =>
-    Effect.callback<{ readonly succeeded: boolean; readonly output: string }>((resume) => {
-      const child = execFile(
-        process.execPath,
-        [resolve(file), ...(options.args ?? [])],
-        {
-          cwd: options.cwd,
-          env: { PATH: process.env["PATH"], NODE_ENV: "production", PORT, ...env },
-        },
-        (error, stdout, stderr) =>
-          resume(Effect.succeed({ succeeded: error === null, output: stdout + stderr })),
-      )
-      return Effect.sync(() => child.kill())
-    }),
-  )
+import { run, temporaryDatabase, testServerUrl } from "./support.ts"
 
 const JWT_SECRET = "0123456789abcdef0123456789abcdef"
 
