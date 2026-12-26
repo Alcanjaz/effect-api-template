@@ -20,3 +20,13 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # The base image in the Dockerfile. A new major version of Node is moved to by hand, together
+  # with .node-version and package.json.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
