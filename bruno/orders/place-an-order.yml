@@ -17,12 +17,6 @@ http:
 
 runtime:
   scripts:
-    - type: before-request
-      code: |-
-        // In a run of the whole collection, the products folder ends by deleting the product.
-        if (!bru.hasVar("productId")) {
-          await bru.runRequest("products/create-a-product");
-        }
     - type: after-response
       code: |-
         if (res.status === 201) {
@@ -38,6 +32,6 @@ runtime:
         });
 
 docs: |-
-  Orders the product from **Create a product**, and creates one first if there is none. That needs **Log in as admin**. Placing the order itself doesn't need an admin.
+  Orders the product from **Create a product**, which needs an admin. Placing the order doesn't.
 
   Saves the order's id as `orderId`, for the other requests.

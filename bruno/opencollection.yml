@@ -12,7 +12,7 @@ docs:
   content: |-
     # Shop API
 
-    Requests for trying the API by hand, with one folder per module. Start the server with `pnpm dev` and choose the `local` environment.
+    Requests for trying the API by hand, with one folder per module. The last folder, `cleanup`, deletes the product and the account the others use. Start the server with `pnpm dev` and choose the `local` environment.
 
     Run `users` from top to bottom, or send **Sign up** and then **Log in**. Logging in saves the token, and every request whose auth is "Inherit" sends it. Tokens last one hour, and stop working when the server restarts: then log in again.
 

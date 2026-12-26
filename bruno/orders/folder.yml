@@ -5,11 +5,3 @@ info:
 
 request:
   auth: inherit
-  scripts:
-    - type: before-request
-      code: |-
-        // In a run of the whole collection, the users folder ends by deleting the account.
-        if (!bru.hasVar("token")) {
-          await bru.runRequest("users/sign-up");
-          await bru.runRequest("users/log-in");
-        }
