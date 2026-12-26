@@ -95,7 +95,7 @@ pnpm test
 To find what is left of the shop:
 
 ```bash
-git grep -niE "shop|products?\b|orders?\b|uploads" -- ":!test" ":!NEW-PROJECT.md"
+git grep -niwE "shop|products?|orders|uploads" -- ":!test" ":!NEW-PROJECT.md"
 ```
 
 A comment in `src/core/pagination.ts` uses orders as its example, which is fine to keep. The tests are left out of the search because some have made-up addresses such as `shop.example`.
