@@ -1,0 +1,43 @@
+info:
+  name: Place an order
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/orders"
+  body:
+    type: json
+    data: |-
+      {
+        "productId": "{{productId}}",
+        "quantity": 2
+      }
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: before-request
+      code: |-
+        // In a run of the whole collection, the products folder ends by deleting the product.
+        if (!bru.hasVar("productId")) {
+          await bru.runRequest("products/create-a-product");
+        }
+    - type: after-response
+      code: |-
+        if (res.status === 201) {
+          bru.setVar("orderId", res.body.id);
+        }
+    - type: tests
+      code: |-
+        test("answers 201", function () {
+          if (!bru.hasVar("productId")) {
+            throw new Error("There is no product to order. Log in as admin, then send Create a product.");
+          }
+          expect(res.status).to.equal(201);
+        });
+
+docs: |-
+  Orders the product from **Create a product**, and creates one first if there is none. That needs **Log in as admin**. Placing the order itself doesn't need an admin.
+
+  Saves the order's id as `orderId`, for the other requests.

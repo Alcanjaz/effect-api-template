@@ -1,0 +1,20 @@
+info:
+  name: List orders
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/orders?limit=20"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers 200", function () {
+          expect(res.status).to.equal(200);
+        });
+
+docs: |-
+  Your own orders, oldest first. An admin gets everyone's. `limit` can be up to 100. When `nextCursor` isn't null, add it to the address as `cursor` to get the next page.
