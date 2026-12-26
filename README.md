@@ -1,17 +1,67 @@
 # effect-api-template
 
-A REST API template built on [Effect](https://effect.website) and Postgres, with a small shop as the worked example. It is a rewrite of a 2018 Express and MongoDB tutorial project, and still in progress: the API is complete, but there is no container image yet.
+A REST API on [Effect](https://effect.website) and Postgres, made to be copied. It has the parts most APIs need before they do anything interesting: accounts, roles, migrations, pagination, one error format, generated docs, and tests that run on a real database. A small shop with products, images and orders shows how to build on them, and is easy to delete.
+
+To start a project from it, follow [NEW-PROJECT.md](NEW-PROJECT.md).
 
 ## Run it
 
 You need Node 26 and [pnpm](https://pnpm.io/installation).
 
 ```bash
+git clone https://github.com/Alcanjaz/effect-api-template.git
+cd effect-api-template
 pnpm install
 pnpm dev
 ```
 
 The API runs on http://localhost:3000, with its docs at http://localhost:3000/docs. There is no database to set up: development uses [PGlite](https://pglite.dev), which is Postgres running inside Node, and keeps its data in `.pglite/`. Product images go to `.uploads/`. Delete both folders to start again.
+
+## Where it comes from
+
+This repository began in 2018 as practice: a shop API on Express and MongoDB, written while following [Academind's Node.js course](https://www.youtube.com/watch?v=0oXYLzuucwE&list=PL55RiY5tL51q4D-B63KBnygU6opNPFk_q). It is still in the git history, and it did not age well.
+
+- It no longer starts. An old JWT package needs something that Node 25 removed.
+- Ordering a product that didn't exist crashed the whole server. So did `DELETE /orders/` with an id that wasn't one.
+- Being logged in was the only check. Any user could delete any account, edit any product, and read everyone's orders.
+- An HTML page uploaded as a "PNG" was accepted, then served back as a web page.
+- It had no tests, and 56 known vulnerabilities in its packages.
+
+Patching all that would have left little of the original, so in 2026 it was rewritten from nothing with the same features. Each of those bugs now has a test.
+
+## How it is built
+
+```
+src/
+  main.ts      starts the server
+  api.ts       the whole API contract: every module's endpoints
+  server.ts    the handlers behind it
+  core/        config, database, login checks, errors, pagination, logging, health
+  modules/
+    users/     accounts and login, kept by every project
+    products/  example
+    orders/    example
+migrations/
+test/
+bruno/         requests to try by hand
+```
+
+A module holds its own endpoints, logic and SQL. `core/` never imports from a module, and `users/` never imports from the examples. The linter enforces both, which is why the shop can be deleted without touching the rest.
+
+The choices behind it, and what they cost:
+
+- **Effect, not Express.** An endpoint is defined once, and that definition validates requests, generates the docs and gives the tests a typed client. Errors are part of each function's type, so the compiler points out the ones nobody handled. The price is that you have to know Effect. The modules used here are also still marked unstable, so every `effect` package is pinned to one exact version.
+- **Postgres and plain SQL, not MongoDB.** Orders point at users and products, and the database can enforce that. There is no ORM, so row types are written by hand.
+- **PGlite for development and tests.** Nothing to install, and every test file gets its own database. It runs one query at a time and differs from Postgres in small ways, so CI runs the same tests on both.
+- **JWTs that hold only the user id.** The user is loaded on every request, so deleting an account or changing its role works at once. That is one more query per request, and there is no logout on the server: a stolen token works until its hour is over.
+- **No build step.** Node 26 runs the TypeScript files as they are. The types are checked separately, by `pnpm check`.
+- **oxlint, oxfmt and [tsrs](https://www.npmjs.com/package/tsrs)** for lint, format and types, because they are fast. tsrs is new. If it misbehaves, `tsc` is installed and can take its place in one script.
+
+Every pull request is checked for format, lint and types, tested on PGlite and on Postgres, and built into a container that has to start.
+
+## Settings
+
+The server checks these when it starts. If one is missing or invalid, it stops and names it.
 
 | Setting        | Default                   | What it does                                                                                                                               |
 | -------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -28,6 +78,24 @@ The API runs on http://localhost:3000, with its docs at http://localhost:3000/do
 Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** and the requests that change products need an admin, and orders need a product. Becoming an admin takes one extra step: the Docs tab of **Sign up the admin** says how.
 
 The collection has one folder per module, and a last one, `cleanup`, that deletes the product and the account the others use. Its accounts and password are made up, and git tracks them, so don't put real ones there.
+
+## Run it in a container
+
+The image runs as a user without root rights, and needs a Postgres database. Set `DATABASE_URL` and `JWT_SECRET` in your shell, then:
+
+```bash
+docker build --tag api .
+docker run --rm --env DATABASE_URL api node src/migrate.ts
+docker run --detach --name api --publish 3000:3000 --stop-timeout 30 \
+  --env DATABASE_URL --env JWT_SECRET \
+  --env UPLOAD_DIR=/uploads --volume uploads:/uploads api
+```
+
+Inside a container, `localhost` is the container itself, so `DATABASE_URL` needs the database's real host name. The server speaks plain HTTP. Put a proxy that handles HTTPS in front of it.
+
+To make someone an admin, run `node src/admin-grant.ts <email>` the way the second command runs the migrations.
+
+When told to stop, the server takes no new connections and gives open requests up to 20 seconds to finish. Docker kills a container after 10 unless told otherwise, hence `--stop-timeout 30`.
 
 ## Database
 
@@ -55,7 +123,24 @@ Each client gets 10 logins per email every 15 minutes, right or wrong. The count
 
 To protect an endpoint, add `RequireUser` or `RequireAdmin` from `src/core/auth.ts` as middleware. Its handler can then read `CurrentUser`.
 
-## Products and images
+## Lists
+
+An endpoint that returns a list, such as `GET /products`, answers with `{ items, nextCursor }`, oldest first, with 20 items a page. Ask for up to 100 with `?limit=`, and for the next page with `?cursor=<nextCursor>`. `nextCursor` is `null` on the last page. `src/core/pagination.ts` does this for any table with an `id` and a creation time.
+
+## Request size
+
+A request body can be up to 100 KiB; a larger one gets a 413 without being read to the end. A client that sends several megabytes before it reads anything may see a closed connection instead. The limit is `defaultBodyLimit` in `src/core/http.ts`. To give one endpoint a different limit, annotate it, and make sure its group has the `RequestErrors` middleware:
+
+```ts
+HttpApiEndpoint.post("import", "/import", { payload }).annotate(
+  HttpIncomingMessage.MaxBodySize,
+  ByteSize.mebibytes(1),
+)
+```
+
+## The shop
+
+### Products and images
 
 Anyone can read products; only admins can create, change and delete them. A new product is a multipart form with a `name`, a `priceCents` and an `image`, sent with an admin's token:
 
@@ -70,7 +155,7 @@ Images are JPEG or PNG, up to 5 MB, and are recognised by their contents rather 
 
 They are kept in `UPLOAD_DIR`, on a disk that has to survive restarts and be shared if several copies of the server run. The server doesn't create this folder outside development, because a missing one is more likely a disk that wasn't mounted. To store them elsewhere, write another implementation of `ImageStorage` in `src/modules/products/images.ts`.
 
-## Orders
+### Orders
 
 Ordering needs a login. An order is for one product, with a quantity of 1 or more:
 
@@ -84,21 +169,6 @@ The order copies the product's price into `unitPriceCents`, so changing the pric
 Users list, read and delete only their own orders; admins reach everyone's. Someone else's order gets the same 404 as one that doesn't exist.
 
 A product that has orders can't be deleted (409). Deleting a user deletes their orders too.
-
-## Lists
-
-`GET /products` and `GET /orders` return `{ items, nextCursor }`, oldest first, with 20 items a page. Ask for up to 100 with `?limit=`, and for the next page with `?cursor=<nextCursor>`. `nextCursor` is `null` on the last page. `src/core/pagination.ts` does this for any table with an `id` and a creation time.
-
-## Request size
-
-A request body can be up to 100 KiB; a larger one gets a 413 without being read to the end. A client that sends several megabytes before it reads anything may see a closed connection instead. The limit is `defaultBodyLimit` in `src/core/http.ts`. To give one endpoint a different limit, annotate it, and make sure its group has the `RequestErrors` middleware:
-
-```ts
-HttpApiEndpoint.post("import", "/import", { payload }).annotate(
-  HttpIncomingMessage.MaxBodySize,
-  ByteSize.mebibytes(1),
-)
-```
 
 ## Work on it
 

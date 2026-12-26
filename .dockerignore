@@ -1,0 +1,7 @@
+# Only what the image needs, so nothing private gets in by accident.
+*
+!migrations
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!src
