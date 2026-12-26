@@ -1,6 +1,6 @@
 # effect-api-template
 
-A REST API template built on [Effect](https://effect.website) and Postgres, with a small shop as the worked example. It is a rewrite of a 2018 Express and MongoDB tutorial project, and still in progress: today it has the server, database, user accounts, products with images, API docs and checks, but no orders yet.
+A REST API template built on [Effect](https://effect.website) and Postgres, with a small shop as the worked example. It is a rewrite of a 2018 Express and MongoDB tutorial project, and still in progress: the API is complete, but there is no container image yet.
 
 ## Run it
 
@@ -25,9 +25,9 @@ The API runs on http://localhost:3000, with its docs at http://localhost:3000/do
 
 `bruno/` holds a request for every endpoint, for the [Bruno](https://www.usebruno.com) app (tested with version 4.4). Start the API with `pnpm dev`, then in Bruno choose **Open collection**, pick the `bruno/` folder and check that the `local` environment is selected.
 
-Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** and the requests that change products need an admin, which takes one extra step: the Docs tab of **Sign up the admin** says how.
+Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** and the requests that change products need an admin, and orders need a product. Becoming an admin takes one extra step: the Docs tab of **Sign up the admin** says how.
 
-The collection has one folder per module. Its accounts and password are made up, and git tracks them, so don't put real ones there.
+The collection has one folder per module, and a last one, `cleanup`, that deletes the product and the account the others use. Its accounts and password are made up, and git tracks them, so don't put real ones there.
 
 ## Database
 
@@ -70,9 +70,24 @@ Images are JPEG or PNG, up to 5 MB, and are recognised by their contents rather 
 
 They are kept in `UPLOAD_DIR`, on a disk that has to survive restarts and be shared if several copies of the server run. The server doesn't create this folder outside development, because a missing one is more likely a disk that wasn't mounted. To store them elsewhere, write another implementation of `ImageStorage` in `src/modules/products/images.ts`.
 
+## Orders
+
+Ordering needs a login. An order is for one product, with a quantity of 1 or more:
+
+```bash
+curl http://localhost:3000/orders -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"productId": "<id>", "quantity": 2}'
+```
+
+The order copies the product's price into `unitPriceCents`, so changing the price later doesn't change the order.
+
+Users list, read and delete only their own orders; admins reach everyone's. Someone else's order gets the same 404 as one that doesn't exist.
+
+A product that has orders can't be deleted (409). Deleting a user deletes their orders too.
+
 ## Lists
 
-`GET /products` returns `{ items, nextCursor }`, oldest first, with 20 items a page. Ask for up to 100 with `?limit=`, and for the next page with `?cursor=<nextCursor>`. `nextCursor` is `null` on the last page. `src/core/pagination.ts` does this for any table with an `id` and a creation time.
+`GET /products` and `GET /orders` return `{ items, nextCursor }`, oldest first, with 20 items a page. Ask for up to 100 with `?limit=`, and for the next page with `?cursor=<nextCursor>`. `nextCursor` is `null` on the last page. `src/core/pagination.ts` does this for any table with an `id` and a creation time.
 
 ## Request size
 

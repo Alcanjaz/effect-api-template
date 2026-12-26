@@ -83,6 +83,36 @@ export const serverAddress = Effect.gen(function* () {
   return address
 })
 
+/** Sends anything, also what the typed client would refuse to. */
+export const send = Effect.fnUntraced(function* (
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  path: string,
+  token: Redacted.Redacted | undefined,
+  body?: unknown,
+) {
+  const { port } = yield* serverAddress
+  return yield* Effect.promise(async () => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: {
+        ...(token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` }),
+        ...(body === undefined || body instanceof FormData
+          ? {}
+          : { "content-type": "application/json" }),
+      },
+      ...(body === undefined
+        ? {}
+        : { body: body instanceof FormData ? body : JSON.stringify(body) }),
+    })
+    return { status: response.status, text: await response.text() }
+  })
+})
+
+/** What an endpoint that should fail failed with. */
+export const errorTag = <A, E extends { readonly _tag: string }, R>(
+  effect: Effect.Effect<A, E, R>,
+) => Effect.map(Effect.flip(effect), ({ _tag }) => _tag)
+
 /** A new account of the served API, and a typed client logged in to it. */
 export const account = Effect.fnUntraced(function* (email: string, role: "user" | "admin") {
   const payload = { email, password: Redacted.make("correct horse") }

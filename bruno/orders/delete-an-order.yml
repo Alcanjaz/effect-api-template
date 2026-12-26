@@ -1,0 +1,20 @@
+info:
+  name: Delete an order
+  type: http
+  seq: 4
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/orders/{{orderId}}"
+  auth: inherit
+
+runtime:
+  scripts:
+    - type: tests
+      code: |-
+        test("answers 204", function () {
+          expect(res.status).to.equal(204);
+        });
+
+docs: |-
+  Deletes the order from **Place an order**. Sending it twice answers 404, and so does someone else's order, unless you are an admin.

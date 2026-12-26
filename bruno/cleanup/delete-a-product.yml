@@ -1,7 +1,7 @@
 info:
   name: Delete a product
   type: http
-  seq: 6
+  seq: 1
 
 http:
   method: DELETE
@@ -23,3 +23,5 @@ runtime:
 
 docs: |-
   Needs an admin. Deletes the product from **Create a product**, and its image. Sending it twice answers 404.
+
+  A product that has orders answers 409. Delete those first.
