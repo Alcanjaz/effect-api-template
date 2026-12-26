@@ -33,6 +33,7 @@ After **Use this template** there is nothing to commit yet.
 ## 2. Rename it
 
 - `package.json`: `name`, `description`, `author` and `license`.
+- `LICENSE`: this template's ISC license. Keep its notice with the code you copied, and add your own license for the rest.
 - `src/api.ts`: the title `Shop API`, which the docs page shows.
 - `bruno/opencollection.yml`: `Shop API`, twice.
 - `CLAUDE.md`: it points to the notes of this template's author. Write your own instructions for coding agents, or delete the file.
