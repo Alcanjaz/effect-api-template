@@ -50,7 +50,7 @@ jobs:
       - run: pnpm test
 
   # The same suite on real Postgres. Keep its major version equal to the one PGlite ships
-  # (`SELECT version()`); Dependabot updates neither this image nor its hash.
+  # (`SELECT version()`), here and in the image job. Dependabot updates neither.
   test-postgres:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -78,6 +78,63 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+
+  # Runs the container the way the README describes, on real Postgres.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag api .
+      - name: Migrate the database
+        run: docker run --rm --network host --env DATABASE_URL api node src/migrate.ts
+      - name: Start the server and wait until it is ready
+        run: |
+          docker run --detach --name api --network host --stop-timeout 30 \
+            --env DATABASE_URL --env JWT_SECRET="$(openssl rand -hex 32)" \
+            --env UPLOAD_DIR=/uploads --volume uploads:/uploads api
+          curl --fail --silent --show-error --retry 15 --retry-delay 1 --retry-all-errors \
+            http://localhost:3000/health/ready
+      - name: Check that it doesn't run as root
+        run: test "$(docker exec api id -u)" -ne 0
+      # The signup is sent in two halves, with the order to stop in between.
+      - name: Stop it during a request, which it should finish
+        run: |
+          {
+            printf '{"email":"ada@example.com",'
+            sleep 4
+            printf '"password":"made-up-password"}'
+          } | curl --fail --silent --show-error --no-buffer --upload-file - --request POST \
+            --header "Content-Type: application/json" http://localhost:3000/auth/signup &
+          request=$!
+          sleep 2
+          docker stop api &
+          sleep 1
+          # Proves that the request above was open while the server was stopping.
+          if curl --silent http://localhost:3000/health/live; then
+            echo "The server still accepts new connections" && exit 1
+          fi
+          wait "$request"
+          wait
+          # 130 is Effect's exit code for a server that was told to stop, and 137 a killed one.
+          test "$(docker inspect --format '{{.State.ExitCode}}' api)" -eq 130
+      - if: ${{ !cancelled() }}
+        run: docker logs api
 
   # Not a required check: a new advisory shouldn't block unrelated work.
   audit:
