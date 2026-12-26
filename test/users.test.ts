@@ -11,7 +11,7 @@ import { JwtSecret } from "../src/core/config.ts"
 import { clientNetwork, loginLimit } from "../src/modules/users/login-limit.ts"
 import { grantAdmin } from "../src/modules/users/users.ts"
 import { Routes } from "../src/server.ts"
-import { testDatabase, testServer } from "./support.ts"
+import { errorTag, testDatabase, testServer } from "./support.ts"
 
 const JWT_SECRET = "0123456789abcdef0123456789abcdef"
 const password = Redacted.make("correct horse")
@@ -39,9 +39,6 @@ const join = Effect.fnUntraced(function* (email: string) {
   const { accessToken } = yield* logIn(email)
   return { user, accessToken, client: yield* withToken(accessToken) }
 })
-
-const errorTag = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.flip(effect), ({ _tag }) => _tag)
 
 /** Sends JSON the typed client would refuse to. */
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>

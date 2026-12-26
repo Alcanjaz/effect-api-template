@@ -12,6 +12,11 @@ http:
 
 runtime:
   scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 204) {
+          bru.deleteVar("productId");
+        }
     - type: tests
       code: |-
         test("answers 204", function () {
@@ -22,4 +27,6 @@ runtime:
         });
 
 docs: |-
-  Needs an admin. Deletes the product from **Create a product**, and its image. Sending it twice answers 404.
+  Needs an admin. Deletes the product from **Create a product**, and its image. Send **Create a product** again to go on.
+
+  A product that has orders answers 409. Delete those first.

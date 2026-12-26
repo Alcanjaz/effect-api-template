@@ -13,7 +13,16 @@ import { Api } from "../src/api.ts"
 import { ProductId } from "../src/modules/products/endpoints.ts"
 import { ImageStorage } from "../src/modules/products/images.ts"
 import { Routes } from "../src/server.ts"
-import { account, run, serverAddress, testConfig, testDatabase, testServer } from "./support.ts"
+import {
+  account,
+  errorTag,
+  run,
+  send,
+  serverAddress,
+  testConfig,
+  testDatabase,
+  testServer,
+} from "./support.ts"
 
 const root = mkdtempSync(join(tmpdir(), "products-"))
 afterAll(() => rmSync(root, { recursive: true }))
@@ -55,31 +64,6 @@ const lamp = { name: "Lamp", priceCents: "1999", image: bytes(png) }
 const server = (uploads: string, logs: Array<string> = []) =>
   testServer(Routes, { env: { UPLOAD_DIR: uploads }, logs }).pipe(Layer.provideMerge(testDatabase))
 
-/** Sends anything, also what the typed client would refuse to. */
-const send = Effect.fnUntraced(function* (
-  method: "POST" | "PATCH" | "DELETE",
-  path: string,
-  token: Redacted.Redacted | undefined,
-  body?: unknown,
-) {
-  const { port } = yield* serverAddress
-  return yield* Effect.promise(async () => {
-    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-      method,
-      headers: {
-        ...(token === undefined ? {} : { authorization: `Bearer ${Redacted.value(token)}` }),
-        ...(body === undefined || body instanceof FormData
-          ? {}
-          : { "content-type": "application/json" }),
-      },
-      ...(body === undefined
-        ? {}
-        : { body: body instanceof FormData ? body : JSON.stringify(body) }),
-    })
-    return { status: response.status, text: await response.text() }
-  })
-})
-
 /** Asks for a path exactly as written, where fetch would tidy it up first. */
 const getRaw = (path: string) =>
   Effect.flatMap(serverAddress, ({ port }) =>
@@ -91,9 +75,6 @@ const getRaw = (path: string) =>
       }).end()
     }),
   )
-
-const errorTag = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.flip(effect), ({ _tag }) => _tag)
 
 /** Waits in real time, which `it.effect` doesn't have a clock for. */
 const eventually = (condition: () => boolean) =>
