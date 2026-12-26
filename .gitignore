@@ -3,6 +3,7 @@ coverage/
 .pglite/
 .pglite.lock
 .pglite.lock-journal
+.uploads/
 .env
 .env.*
 !.env.example

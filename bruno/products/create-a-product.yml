@@ -1,0 +1,46 @@
+info:
+  name: Create a product
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/products"
+  body:
+    type: multipart-form
+    data:
+      - name: name
+        type: text
+        value: Lamp
+      - name: priceCents
+        type: text
+        value: "1999"
+      - name: image
+        type: file
+        value:
+          - products/lamp.png
+  auth:
+    type: bearer
+    token: "{{adminToken}}"
+
+runtime:
+  scripts:
+    - type: after-response
+      code: |-
+        if (res.status === 201) {
+          bru.setVar("productId", res.body.id);
+          bru.setVar("imageName", res.body.imageName);
+        }
+    - type: tests
+      code: |-
+        test("answers 201", function () {
+          if (res.status === 401 || res.status === 403) {
+            throw new Error("Log in as admin first. See the Docs tab of Sign up the admin.");
+          }
+          expect(res.status).to.equal(201);
+        });
+
+docs: |-
+  Needs an admin: send **Log in as admin** first. The docs of **Sign up the admin** say how to make that account one.
+
+  Saves the product's id as `productId` and the name of its image as `imageName`, for the other requests. The image is `lamp.png` in this folder. Choose another JPEG or PNG of up to 5 MB in the Body tab.

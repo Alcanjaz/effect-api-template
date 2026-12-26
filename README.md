@@ -1,6 +1,6 @@
 # effect-api-template
 
-A REST API template built on [Effect](https://effect.website) and Postgres, with a small shop as the worked example. It is a rewrite of a 2018 Express and MongoDB tutorial project, and still in progress: today it has the server, database, user accounts, API docs and checks, but no products or orders yet.
+A REST API template built on [Effect](https://effect.website) and Postgres, with a small shop as the worked example. It is a rewrite of a 2018 Express and MongoDB tutorial project, and still in progress: today it has the server, database, user accounts, products with images, API docs and checks, but no orders yet.
 
 ## Run it
 
@@ -11,20 +11,21 @@ pnpm install
 pnpm dev
 ```
 
-The API runs on http://localhost:3000, with its docs at http://localhost:3000/docs. There is no database to set up: development uses [PGlite](https://pglite.dev), which is Postgres running inside Node, and keeps its data in `.pglite/`. Delete that folder to start again.
+The API runs on http://localhost:3000, with its docs at http://localhost:3000/docs. There is no database to set up: development uses [PGlite](https://pglite.dev), which is Postgres running inside Node, and keeps its data in `.pglite/`. Product images go to `.uploads/`. Delete both folders to start again.
 
-| Setting        | Default                  | What it does                                                                                                                               |
-| -------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PORT`         | `3000`                   | Port the server listens on                                                                                                                 |
-| `DATABASE_URL` | none                     | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
-| `JWT_SECRET`   | generated in development | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
-| `CORS_ORIGINS` | none                     | Comma-separated origins that browsers may call the API from                                                                                |
+| Setting        | Default                   | What it does                                                                                                                               |
+| -------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`         | `3000`                    | Port the server listens on                                                                                                                 |
+| `DATABASE_URL` | none                      | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
+| `JWT_SECRET`   | generated in development  | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
+| `CORS_ORIGINS` | none                      | Comma-separated origins that browsers may call the API from                                                                                |
+| `UPLOAD_DIR`   | `.uploads` in development | Folder for product images. It must exist and the server must be able to write to it. Required unless `NODE_ENV` is unset or `development`  |
 
 ## Try it by hand
 
 `bruno/` holds a request for every endpoint, for the [Bruno](https://www.usebruno.com) app (tested with version 4.4). Start the API with `pnpm dev`, then in Bruno choose **Open collection**, pick the `bruno/` folder and check that the `local` environment is selected.
 
-Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** needs an admin, which takes one extra step: its Docs tab says how.
+Send **Sign up** and **Log in** first. Logging in saves the token for the other requests. **Delete a user** and the requests that change products need an admin, which takes one extra step: the Docs tab of **Sign up the admin** says how.
 
 The collection has one folder per module. Its accounts and password are made up, and git tracks them, so don't put real ones there.
 
@@ -53,6 +54,25 @@ This uses the database in `DATABASE_URL`, or the local one in `.pglite/` when th
 Each client gets 10 logins per email every 15 minutes, right or wrong. The count is kept in memory, so several copies of the server count separately. A client is recognised by the address it connects from, or by the first half of it for IPv6, because one IPv6 client usually has all the addresses that share it. Behind a proxy that is the proxy's address, so all clients share one count per email, and someone could use it up to keep a user from logging in.
 
 To protect an endpoint, add `RequireUser` or `RequireAdmin` from `src/core/auth.ts` as middleware. Its handler can then read `CurrentUser`.
+
+## Products and images
+
+Anyone can read products; only admins can create, change and delete them. A new product is a multipart form with a `name`, a `priceCents` and an `image`, sent with an admin's token:
+
+```bash
+curl http://localhost:3000/products -H "Authorization: Bearer $TOKEN" \
+  -F name=Lamp -F priceCents=1999 -F image=@lamp.png
+```
+
+Names have 1 to 200 characters, without line breaks or tabs, and spaces around them are removed. `PATCH /products/:id` takes a `name`, a `priceCents` or both, and refuses an empty change and any other field.
+
+Images are JPEG or PNG, up to 5 MB, and are recognised by their contents rather than by what the client calls them. The server names the file, and `GET /images/<imageName>` returns it.
+
+They are kept in `UPLOAD_DIR`, on a disk that has to survive restarts and be shared if several copies of the server run. The server doesn't create this folder outside development, because a missing one is more likely a disk that wasn't mounted. To store them elsewhere, write another implementation of `ImageStorage` in `src/modules/products/images.ts`.
+
+## Lists
+
+`GET /products` returns `{ items, nextCursor }`, oldest first, with 20 items a page. Ask for up to 100 with `?limit=`, and for the next page with `?cursor=<nextCursor>`. `nextCursor` is `null` on the last page. `src/core/pagination.ts` does this for any table with an `id` and a creation time.
 
 ## Request size
 
