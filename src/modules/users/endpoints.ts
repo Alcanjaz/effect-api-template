@@ -19,6 +19,11 @@ export class TooManyLogins extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("TooManyLogins", { message: Schema.String }, { httpApiStatus: 429 }) {}
 
+export class TooManySignups extends Schema.TaggedError<
+  TooManySignups,
+  { readonly brand: unique symbol }
+>()("TooManySignups", { message: Schema.String }, { httpApiStatus: 429 }) {}
+
 export class UserNotFound extends Schema.TaggedError<
   UserNotFound,
   { readonly brand: unique symbol }
@@ -43,7 +48,7 @@ export const AuthGroup = HttpApiGroup.make("auth")
     HttpApiEndpoint.post("signup", "/auth/signup", {
       payload: Schema.Struct({ email: Email, password: NewPassword }),
       success: User.pipe(HttpApiSchema.status(201)),
-      error: EmailTaken,
+      error: [EmailTaken, TooManySignups],
     }),
     HttpApiEndpoint.post("login", "/auth/login", {
       // Takes any password, so that changing the rules for new ones never locks anyone out.

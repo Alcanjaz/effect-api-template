@@ -30,4 +30,4 @@ runtime:
 docs: |-
   Saves the token as `token`. Requests whose auth is "Inherit" send it.
 
-  Each email gets 10 logins every 15 minutes, right or wrong. After that this answers 429, until the time passes or the server restarts.
+  Each email gets 10 logins every 15 minutes, right or wrong, and all emails together 100. After that this answers 429, until the time passes or the server restarts.

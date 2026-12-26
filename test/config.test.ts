@@ -22,6 +22,7 @@ describe("config", () => {
         {
           port: 3000,
           corsOrigins: [],
+          trustedProxies: [],
           development: true,
           production: false,
           databaseUrl: Option.none(),
@@ -36,6 +37,9 @@ describe("config", () => {
       assert.include(yield* failure({ PORT: "70000" }), "PORT")
       assert.include(yield* failure({ CORS_ORIGINS: "https://a.example/path" }), "CORS_ORIGINS")
       assert.include(yield* failure({ CORS_ORIGINS: "*" }), "CORS_ORIGINS")
+      for (const TRUSTED_PROXIES of ["10.0.0.1", "10.0.0.0/33", "10.0.0.0/8,proxy", "*"]) {
+        assert.include(yield* failure({ TRUSTED_PROXIES }), "TRUSTED_PROXIES")
+      }
     }),
   )
 
