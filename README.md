@@ -52,10 +52,10 @@ The choices behind it, and what they cost:
 
 - **Effect, not Express.** An endpoint is defined once, and that definition validates requests, generates the docs and gives the tests a typed client. Errors are part of each function's type, so the compiler points out the ones nobody handled. The price is that you have to know Effect. The modules used here are also still marked unstable, so every `effect` package is pinned to one exact version.
 - **Postgres and plain SQL, not MongoDB.** Orders point at users and products, and the database can enforce that. There is no ORM, so row types are written by hand.
-- **PGlite for development and tests.** Nothing to install, and every test file gets its own database. It runs one query at a time and differs from Postgres in small ways, so CI runs the same tests on both.
+- **PGlite for development and tests.** Nothing to install, and tests get fresh databases in seconds. It runs one query at a time and differs from Postgres in small ways, so CI runs the same tests on both.
 - **JWTs that hold only the user id.** The user is loaded on every request, so deleting an account or changing its role works at once. That is one more query per request, and there is no logout on the server: a stolen token works until its hour is over.
 - **No build step.** Node 26 runs the TypeScript files as they are. The types are checked separately, by `pnpm check`.
-- **oxlint, oxfmt and [tsrs](https://www.npmjs.com/package/tsrs)** for lint, format and types, because they are fast. tsrs is new. If it misbehaves, `tsc` is installed and can take its place in one script.
+- **oxlint, oxfmt and [tsrs](https://www.npmjs.com/package/tsrs)** for lint, format and types, because they are fast. tsrs is new. If it misbehaves, `tsc` is installed and can take over the typecheck, but the lint rules that need types also run on tsrs.
 
 Every pull request is checked for format, lint and types, tested on PGlite and on Postgres, and built into a container that has to start.
 
@@ -178,4 +178,4 @@ pnpm test
 pnpm format  # fix formatting
 ```
 
-Tests use PGlite. To run them on a Postgres server, set `TEST_DATABASE_URL` to one where they may create databases. Each test creates its own and deletes it afterwards.
+Tests use PGlite. To run them on a Postgres server, set `TEST_DATABASE_URL` to one where they may create databases. The tests create new ones and delete them afterwards.
