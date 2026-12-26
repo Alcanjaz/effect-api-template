@@ -1,5 +1,5 @@
 import { NodeCrypto } from "@effect/platform-node"
-import { Context, Effect, Layer, Option, Redacted } from "effect"
+import { Context, Effect, Layer, Option, Redacted, Semaphore } from "effect"
 import { Kdf, Password, SecureRandom } from "effect/crypto"
 import { SqlClient } from "effect/sql"
 import { type User, type UserId, UserLookup } from "../../core/auth.ts"
@@ -9,6 +9,12 @@ import { EmailTaken, InvalidCredentials, UserNotFound } from "./endpoints.ts"
 /** The same characters can be typed as different bytes on different systems. */
 const normalized = (password: Redacted.Redacted) =>
   Redacted.make(Redacted.value(password).normalize("NFC"))
+
+/**
+ * How many passwords are hashed at once. Node does it on the same 4 threads that read files and
+ * look up host names, and those would wait behind every password if hashing could take them all.
+ */
+const maxHashes = 2
 
 /**
  * Emails given to these are already lowercase: the Email schema does that. A failing database
@@ -32,13 +38,14 @@ export class Users extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const passwords = yield* Password.Password
+      const hashing = yield* Semaphore.make(maxHashes)
       const columns = sql.literal(`id, email, role, created_at AS "createdAt"`)
       // Checked when the email is unknown, so that takes as long as a wrong password.
       const decoy = yield* passwords.hash(SecureRandom.randomHexUnsafe(32))
 
       return {
         create: Effect.fnUntraced(function* (email, password) {
-          const hash = yield* Effect.orDie(passwords.hash(normalized(password)))
+          const hash = yield* hashing.withPermit(Effect.orDie(passwords.hash(normalized(password))))
           const [user] = yield* sql<User>`
             INSERT INTO users (email, password_hash) VALUES (${email}, ${hash}) RETURNING ${columns}
           `.pipe(
@@ -57,8 +64,8 @@ export class Users extends Context.Service<
           const [found] = yield* sql<{ id: UserId; hash: string }>`
             SELECT id, password_hash AS hash FROM users WHERE email = ${email}
           `.pipe(Effect.orDie)
-          const matches = yield* Effect.orDie(
-            passwords.verify(normalized(password), found?.hash ?? decoy),
+          const matches = yield* hashing.withPermit(
+            Effect.orDie(passwords.verify(normalized(password), found?.hash ?? decoy)),
           )
           if (found === undefined || !matches) {
             return yield* new InvalidCredentials({ message: "The email or password is wrong" })

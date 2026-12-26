@@ -4,25 +4,27 @@ import { AccessTokens, AuthLive, CurrentUser } from "../../core/auth.ts"
 import { RequestErrors } from "../../core/errors.ts"
 import { groupApi } from "../../core/group-api.ts"
 import { AuthGroup, UsersGroup } from "./endpoints.ts"
-import { LoginLimit } from "./login-limit.ts"
+import { AuthLimits } from "./limits.ts"
 import { UserLookupLive, Users } from "./users.ts"
 
 const AuthHandlers = HttpApiBuilder.group(groupApi(AuthGroup), "auth", (handlers) =>
   Effect.gen(function* () {
     const users = yield* Users
     const tokens = yield* AccessTokens
-    const limit = yield* LoginLimit
+    const limits = yield* AuthLimits
     return handlers
-      .handle("signup", ({ payload }) => users.create(payload.email, payload.password))
+      .handle("signup", ({ payload, request }) =>
+        Effect.andThen(limits.signup(request), users.create(payload.email, payload.password)),
+      )
       .handle("login", ({ payload, request }) =>
-        limit.count(payload.email, request).pipe(
+        limits.login(payload.email, request).pipe(
           Effect.andThen(users.authenticate(payload.email, payload.password)),
           Effect.flatMap(tokens.issue),
           Effect.map((accessToken) => ({ accessToken })),
         ),
       )
   }),
-).pipe(Layer.provide(LoginLimit.layer))
+).pipe(Layer.provide(AuthLimits.layer))
 
 const UsersHandlers = HttpApiBuilder.group(groupApi(UsersGroup), "users", (handlers) =>
   Effect.gen(function* () {

@@ -1,5 +1,6 @@
+import { stat } from "node:fs/promises"
 import { assert, describe, it, layer } from "@effect/vitest"
-import { Effect, Layer, Redacted } from "effect"
+import { Deferred, Effect, Fiber, Layer, Redacted } from "effect"
 import { Base64Url } from "effect/encoding"
 import { HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import { HttpApiClient } from "effect/http-api"
@@ -8,7 +9,12 @@ import { TestClock } from "effect/testing"
 import { Api } from "../src/api.ts"
 import { AccessTokens, UserId } from "../src/core/auth.ts"
 import { JwtSecret } from "../src/core/config.ts"
-import { clientNetwork, loginLimit } from "../src/modules/users/login-limit.ts"
+import {
+  clientLoginLimit,
+  clientNetwork,
+  loginLimit,
+  signupLimit,
+} from "../src/modules/users/limits.ts"
 import { grantAdmin } from "../src/modules/users/users.ts"
 import { Routes } from "../src/server.ts"
 import { errorTag, testDatabase, testServer } from "./support.ts"
@@ -17,8 +23,8 @@ const JWT_SECRET = "0123456789abcdef0123456789abcdef"
 const password = Redacted.make("correct horse")
 
 /** The API with its database, which the tests can also query. */
-const server = (logs: Array<string> = []) =>
-  testServer(Routes, { env: { JWT_SECRET }, logs }).pipe(Layer.provideMerge(testDatabase))
+const server = (logs: Array<string> = [], env: Record<string, string> = {}) =>
+  testServer(Routes, { env: { JWT_SECRET, ...env }, logs }).pipe(Layer.provideMerge(testDatabase))
 
 const anyone = HttpApiClient.make(Api)
 
@@ -197,6 +203,27 @@ layer(server())("logging in", (it) => {
     }),
   )
 
+  // The server runs in this process, so this read waits for the same threads as its own.
+  it.effect("leaves room for reading files while many passwords are hashed", () =>
+    Effect.gen(function* () {
+      const answered: Array<string> = []
+      const first = yield* Deferred.make<void>()
+      const logins = yield* Effect.forEach(
+        Array.from({ length: 30 }, (_, i) => `busy${i}@example.com`),
+        Effect.fnUntraced(function* (email) {
+          yield* post("/auth/login", { email, password: "wrong" })
+          answered.push(email)
+          yield* Deferred.succeed(first, undefined)
+        }),
+        { concurrency: "unbounded" },
+      ).pipe(Effect.forkChild)
+      yield* Deferred.await(first)
+      yield* Effect.promise(() => stat("."))
+      assert.isBelow(answered.length, 15)
+      yield* Fiber.join(logins)
+    }),
+  )
+
   it.effect("is limited per email and client, and works again after the window", () =>
     Effect.gen(function* () {
       yield* signUp("limited@example.com")
@@ -219,6 +246,96 @@ layer(server())("logging in", (it) => {
       assert.strictEqual((yield* attempt("correct horse")).status, 429)
       yield* TestClock.adjust("1 minute")
       assert.strictEqual((yield* attempt("correct horse")).status, 200)
+    }),
+  )
+})
+
+/** The status of a wrong login, sent with an X-Forwarded-For header. */
+const loginFrom = (forwardedFor: string, email: string) =>
+  Effect.map(
+    post("/auth/login", { email, password: "wrong" }, { "x-forwarded-for": forwardedFor }),
+    ({ status }) => status,
+  )
+
+const signupFrom = (forwardedFor: string, email: string) =>
+  Effect.map(
+    post("/auth/signup", { email, password: "correct horse" }, { "x-forwarded-for": forwardedFor }),
+    ({ status }) => status,
+  )
+
+layer(server())("one client", (it) => {
+  it.effect("can only make so many accounts, and more after the window", () =>
+    Effect.gen(function* () {
+      // One that is taken counts too, or signing up would be a free way to look for accounts.
+      yield* signUp("taken@example.com")
+      for (let i = 1; i < signupLimit; i++) {
+        assert.strictEqual(yield* errorTag(signUp("taken@example.com")), "EmailTaken")
+      }
+      const refused = yield* post("/auth/signup", {
+        email: "late@example.com",
+        password: "correct horse",
+      })
+      assert.strictEqual(refused.status, 429)
+      assert.deepStrictEqual(JSON.parse(refused.text), {
+        _tag: "TooManySignups",
+        message: "Too many signups. Try again in 60 min",
+      })
+      // No proxy is trusted here, so the header changes nothing.
+      assert.strictEqual(yield* signupFrom("192.0.2.7", "late@example.com"), 429)
+      yield* logIn("taken@example.com")
+
+      yield* TestClock.adjust("1 hour")
+      yield* signUp("late@example.com")
+    }),
+  )
+
+  it.effect("can only try so many logins, whatever the email", () =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust("1 hour")
+      const statuses = yield* Effect.forEach(
+        Array.from({ length: clientLoginLimit + 5 }, (_, i) => `guess${i}@example.com`),
+        (email) => loginFrom("192.0.2.7", email),
+        { concurrency: 10 },
+      )
+      assert.lengthOf(
+        statuses.filter((status) => status === 401),
+        clientLoginLimit,
+      )
+      assert.lengthOf(
+        statuses.filter((status) => status === 429),
+        5,
+      )
+    }),
+  )
+})
+
+// The tests connect from this machine, which here plays the part of the proxy.
+const behindProxy = { TRUSTED_PROXIES: "127.0.0.0/8,::1/128,10.0.0.0/8" }
+
+layer(server([], behindProxy))("clients behind a trusted proxy", (it) => {
+  it.effect("have a count of logins each", () =>
+    Effect.gen(function* () {
+      const email = "ada@example.com"
+      for (let i = 0; i < loginLimit; i++) {
+        assert.strictEqual(yield* loginFrom("192.0.2.1", email), 401)
+      }
+      assert.strictEqual(yield* loginFrom("192.0.2.1", email), 429)
+      assert.strictEqual(yield* loginFrom("192.0.2.2", email), 401)
+      // What a client adds comes before what the proxies add, and is not believed.
+      assert.strictEqual(yield* loginFrom("198.51.100.9, 192.0.2.1", email), 429)
+      assert.strictEqual(yield* loginFrom("198.51.100.9, 192.0.2.1, 10.0.0.3", email), 429)
+    }),
+  )
+
+  it.effect("have a count of signups each", () =>
+    Effect.gen(function* () {
+      const email = "bob@example.com"
+      assert.strictEqual(yield* signupFrom("192.0.2.1", email), 201)
+      for (let i = 1; i < signupLimit; i++) {
+        assert.strictEqual(yield* signupFrom("192.0.2.1", email), 409)
+      }
+      assert.strictEqual(yield* signupFrom("192.0.2.1", email), 429)
+      assert.strictEqual(yield* signupFrom("192.0.2.2", email), 409)
     }),
   )
 })
