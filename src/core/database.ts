@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { NodeServices } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { PgliteClient } from "@effect/sql-pglite"
-import { Data, Effect, Layer, Option, Predicate, Redacted } from "effect"
+import { Data, Duration, Effect, Layer, Option, Predicate, Redacted } from "effect"
 import { Migrator, type SqlClient, type SqlError } from "effect/sql"
 import { fromFileSystem } from "effect/sql/MigratorFileSystem"
 import { AppConfig } from "./config.ts"
@@ -29,10 +29,23 @@ const disablesTls = (url: Redacted.Redacted) =>
  *
  * With `requireTls` or a `ca`, only `sslmode=disable` in the URL turns TLS off. Without them the
  * URL decides, and the driver uses no TLS unless it has an `sslmode`.
+ *
+ * Without a `poolSize` there are at most 10 connections. Without the timeouts there is no limit.
  */
 export const postgres = (
   url: Redacted.Redacted,
-  options: { readonly requireTls?: boolean; readonly ca?: Option.Option<Redacted.Redacted> } = {},
+  options: {
+    readonly requireTls?: boolean
+    readonly ca?: Option.Option<Redacted.Redacted>
+    readonly poolSize?: number
+    /**
+     * How long a query may wait for a connection. The driver also gives up on opening one after
+     * 5 seconds, or after the URL's `connect_timeout`, so a longer time here doesn't extend that.
+     */
+    readonly acquireTimeout?: Duration.Duration
+    /** How long Postgres may work on a query before it stops it. */
+    readonly queryTimeout?: Duration.Duration
+  } = {},
 ) => {
   const ca = Option.getOrUndefined(options.ca ?? Option.none())
   // This overrides what the URL says, so it stays undefined when the URL has to decide.
@@ -43,7 +56,17 @@ export const postgres = (
       : { ca: Redacted.value(ca) }
   return PgClient.layerFrom(
     Effect.mapError(
-      PgClient.make({ url, ssl }),
+      PgClient.make({
+        url,
+        ssl,
+        maxConnections: options.poolSize,
+        acquireTimeout: options.acquireTimeout,
+        // Postgres keeps this for the whole connection. Without a unit it means milliseconds.
+        startupParameters:
+          options.queryTimeout === undefined
+            ? undefined
+            : { statement_timeout: String(Duration.toMillis(options.queryTimeout)) },
+      }),
       ({ message }) => new InvalidDatabaseUrl({ message: `DATABASE_URL is invalid. ${message}` }),
     ),
   )
@@ -104,30 +127,45 @@ export const migrate = Migrator.make({})({
 export const withMigrations = <E, R>(database: Layer.Layer<SqlClient.SqlClient, E, R>) =>
   Layer.effectDiscard(migrate).pipe(Layer.provideMerge(database))
 
+const configured = (limits: { readonly queries: boolean }) =>
+  Layer.unwrap(
+    Effect.map(
+      AppConfig,
+      (
+        config,
+      ): Layer.Layer<SqlClient.SqlClient, InvalidDatabaseUrl | DatabaseInUse | SqlError.SqlError> =>
+        Option.match(config.databaseUrl, {
+          onNone: () => pglite(developmentFolder),
+          onSome: (url) =>
+            postgres(url, {
+              requireTls: !config.development,
+              ca: config.databaseCa,
+              poolSize: config.databasePoolSize,
+              acquireTimeout: config.databaseAcquireTimeout,
+              ...(limits.queries ? { queryTimeout: config.databaseQueryTimeout } : {}),
+            }),
+        }),
+    ),
+  )
+
 /** The database the settings ask for, as it is. */
-export const ConfiguredDatabase = Layer.unwrap(
-  Effect.map(
-    AppConfig,
-    ({
-      databaseUrl,
-      databaseCa,
-      development,
-    }): Layer.Layer<SqlClient.SqlClient, InvalidDatabaseUrl | DatabaseInUse | SqlError.SqlError> =>
-      Option.match(databaseUrl, {
-        onNone: () => pglite(developmentFolder),
-        onSome: (url) => postgres(url, { requireTls: !development, ca: databaseCa }),
-      }),
-  ),
-)
+export const ConfiguredDatabase = configured({ queries: true })
+
+/** The same database for `migrate`, without a query timeout: a migration may take minutes. */
+export const MigrationDatabase = configured({ queries: false })
 
 /**
- * The same, migrated on start in development. Anywhere else that is a separate step,
- * `pnpm db:migrate`.
+ * The database for the server, migrated on start in development. Anywhere else that is a
+ * separate step, `pnpm db:migrate`.
  */
 export const DatabaseLive = Layer.unwrap(
-  Effect.map(AppConfig, ({ development }) =>
-    development ? withMigrations(ConfiguredDatabase) : ConfiguredDatabase,
-  ),
+  Effect.map(AppConfig, ({ development, databaseUrl }) => {
+    if (!development) return ConfiguredDatabase
+    // Only one connection at a time can use a PGlite folder, and PGlite has no query timeout.
+    if (Option.isNone(databaseUrl)) return withMigrations(ConfiguredDatabase)
+    const migrated = Layer.effectDiscard(Effect.provide(migrate, MigrationDatabase))
+    return ConfiguredDatabase.pipe(Layer.provide(migrated))
+  }),
 )
 
 const violations: Record<string, "unique" | "reference" | "range"> = {
