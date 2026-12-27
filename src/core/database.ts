@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { NodeServices } from "@effect/platform-node"
 import { PgClient } from "@effect/sql-pg"
 import { PgliteClient } from "@effect/sql-pglite"
-import { Data, Effect, Layer, Option, Predicate, type Redacted } from "effect"
+import { Data, Effect, Layer, Option, Predicate, Redacted } from "effect"
 import { Migrator, type SqlClient, type SqlError } from "effect/sql"
 import { fromFileSystem } from "effect/sql/MigratorFileSystem"
 import { AppConfig } from "./config.ts"
@@ -19,17 +19,35 @@ export class InvalidDatabaseUrl extends Data.TaggedError("InvalidDatabaseUrl")<{
   readonly message: string
 }> {}
 
+/** The driver uses the last one when there are several. */
+const disablesTls = (url: Redacted.Redacted) =>
+  URL.parse(Redacted.value(url))?.searchParams.getAll("sslmode").at(-1) === "disable"
+
 /**
  * Connects when first used, so the server can start while the database is down. The driver
  * does check the URL at once. Its error doesn't say which setting is wrong, so this one does.
+ *
+ * With `requireTls` or a `ca`, only `sslmode=disable` in the URL turns TLS off. Without them the
+ * URL decides, and the driver uses no TLS unless it has an `sslmode`.
  */
-export const postgres = (url: Redacted.Redacted) =>
-  PgClient.layerFrom(
+export const postgres = (
+  url: Redacted.Redacted,
+  options: { readonly requireTls?: boolean; readonly ca?: Option.Option<Redacted.Redacted> } = {},
+) => {
+  const ca = Option.getOrUndefined(options.ca ?? Option.none())
+  // This overrides what the URL says, so it stays undefined when the URL has to decide.
+  const ssl = disablesTls(url)
+    ? undefined
+    : ca === undefined
+      ? options.requireTls || undefined
+      : { ca: Redacted.value(ca) }
+  return PgClient.layerFrom(
     Effect.mapError(
-      PgClient.make({ url }),
+      PgClient.make({ url, ssl }),
       ({ message }) => new InvalidDatabaseUrl({ message: `DATABASE_URL is invalid. ${message}` }),
     ),
   )
+}
 
 export class DatabaseInUse extends Data.TaggedError("DatabaseInUse")<{
   readonly message: string
@@ -92,8 +110,13 @@ export const ConfiguredDatabase = Layer.unwrap(
     AppConfig,
     ({
       databaseUrl,
+      databaseCa,
+      development,
     }): Layer.Layer<SqlClient.SqlClient, InvalidDatabaseUrl | DatabaseInUse | SqlError.SqlError> =>
-      Option.match(databaseUrl, { onNone: () => pglite(developmentFolder), onSome: postgres }),
+      Option.match(databaseUrl, {
+        onNone: () => pglite(developmentFolder),
+        onSome: (url) => postgres(url, { requireTls: !development, ca: databaseCa }),
+      }),
   ),
 )
 

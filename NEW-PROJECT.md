@@ -118,7 +118,11 @@ Stop `pnpm dev`, because only one program can use the local database at a time. 
 pnpm admin:grant ada@example.com
 ```
 
-In production, sign up the same way and run that command with `DATABASE_URL` set.
+In production, sign up the same way, then run the command with that database. `NODE_ENV=production` makes it connect with TLS, as the server does:
+
+```bash
+NODE_ENV=production DATABASE_URL=postgres://... pnpm admin:grant ada@example.com
+```
 
 ## 5. Turn on the repository settings
 

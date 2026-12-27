@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto"
 import { Config, Context, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { IpNetwork } from "effect/net"
@@ -22,16 +23,48 @@ const Network = Schema.String.check(
 /** Catches what isn't a Postgres URL at all. The driver checks the rest, in core/database.ts. */
 const isPostgresUrl = (value: string) => /^postgres(ql)?:\/\//.test(value) && URL.canParse(value)
 
+/** These use plain text when the server has no TLS, and nothing would say so. */
+const mayFallBack = (url: string) =>
+  new URL(url).searchParams.getAll("sslmode").some((mode) => mode === "prefer" || mode === "allow")
+
 /** Holds a password, so it stays redacted and the message never repeats the value. */
 const DatabaseUrl = Config.schema(
   Schema.Redacted(Schema.String).check(
-    Schema.makeFilter((url: Redacted.Redacted) =>
-      isPostgresUrl(Redacted.value(url))
-        ? undefined
-        : "must be a URL such as postgres://user:password@host:5432/name, with special characters percent-encoded",
-    ),
+    Schema.makeFilter((url: Redacted.Redacted) => {
+      if (!isPostgresUrl(Redacted.value(url))) {
+        return "must be a URL such as postgres://user:password@host:5432/name, with special characters percent-encoded"
+      }
+      return mayFallBack(Redacted.value(url))
+        ? "can't have sslmode=prefer or sslmode=allow, which may connect without TLS. Use sslmode=require, or sslmode=disable to connect without it"
+        : undefined
+    }),
   ),
   "DATABASE_URL",
+)
+
+const certificateStart = "-----BEGIN CERTIFICATE-----"
+
+/** Node ignores certificates it can't read, so each one is read here first. */
+const areCertificates = (pem: string) => {
+  const [, ...certificates] = pem.split(certificateStart)
+  return (
+    certificates.length > 0 &&
+    certificates.every((rest) =>
+      Result.isSuccess(Result.try(() => new X509Certificate(certificateStart + rest))),
+    )
+  )
+}
+
+/** Not a secret, but redacted in case someone sets a private key by mistake. */
+const DatabaseCa = Config.schema(
+  Schema.Redacted(Schema.String).check(
+    Schema.makeFilter((pem: Redacted.Redacted) =>
+      areCertificates(Redacted.value(pem))
+        ? undefined
+        : "must be one or more certificates as PEM text, with its line breaks, starting with -----BEGIN CERTIFICATE-----",
+    ),
+  ),
+  "DATABASE_CA",
 )
 
 /** Bytes, because that is what the signature's strength depends on. The message never repeats it. */
@@ -60,6 +93,8 @@ export class AppConfig extends Context.Service<
     readonly production: boolean
     /** None only in development, where the database is a local PGlite folder instead. */
     readonly databaseUrl: Option.Option<Redacted.Redacted>
+    /** Certificates to trust for the database instead of the public ones. */
+    readonly databaseCa: Option.Option<Redacted.Redacted>
   }
 >()("core/AppConfig") {
   static readonly layer = Layer.effect(
@@ -72,6 +107,7 @@ export class AppConfig extends Context.Service<
           Config.withDefault([]),
           Config.map((networks) => networks.map((network) => IpNetwork.fromStringUnsafe(network))),
         ),
+        databaseCa: Config.option(DatabaseCa),
         env: Environment,
       })
       const development = env === "development"

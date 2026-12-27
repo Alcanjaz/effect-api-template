@@ -36,6 +36,23 @@ describe("starting in production", () => {
         }),
       )
     }
+
+    for (const { setting, value } of [
+      { setting: "DATABASE_URL", value: "postgres://shop:hunter2@db.example/shop?sslmode=prefer" },
+      { setting: "DATABASE_URL", value: "postgres://shop:hunter2@db.example/shop?sslmode=allow" },
+      { setting: "DATABASE_CA", value: "hunter2" },
+    ]) {
+      const problem = value.split("?")[1] ?? "an invalid value"
+      it.live(`${file} stops on ${setting} with ${problem}, naming the setting`, () =>
+        Effect.gen(function* () {
+          const settings = { DATABASE_URL: "postgres://db.example/shop", ...env, [setting]: value }
+          const { succeeded, output } = yield* run(file, settings, { args })
+          assert.isFalse(succeeded)
+          assert.include(output, setting)
+          assert.notInclude(output, "hunter2")
+        }),
+      )
+    }
   }
 
   for (const [problem, env] of [
