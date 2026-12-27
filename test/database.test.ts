@@ -7,6 +7,7 @@ import { TLSSocket } from "node:tls"
 import { inspect } from "node:util"
 import { assert, describe, it, layer } from "@effect/vitest"
 import { Effect, Layer, Redacted } from "effect"
+import { HttpClient } from "effect/http"
 import { SqlClient, SqlError } from "effect/sql"
 import {
   ConfiguredDatabase,
@@ -16,7 +17,15 @@ import {
   postgres,
   withMigrations,
 } from "../src/core/database.ts"
-import { emptyDatabase, testConfig, testDatabase, testServerUrl } from "./support.ts"
+import { Routes } from "../src/server.ts"
+import {
+  emptyDatabase,
+  temporaryDatabase,
+  testConfig,
+  testDatabase,
+  testServer,
+  testServerUrl,
+} from "./support.ts"
 
 const addUser = (email: string) =>
   Effect.flatMap(
@@ -190,6 +199,132 @@ describe("the connection to Postgres", () => {
       assert.include(yield* queryFailure({ ...production, DATABASE_URL }), "Server refused TLS")
       assert.deepStrictEqual(logins, [])
     }),
+  )
+})
+
+/** A migrated database, and a client for it with these limits. PGlite has none of them. */
+const limitedDatabase = (limits: Record<string, string>) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const DATABASE_URL = yield* temporaryDatabase(testServerUrl ?? "")
+      yield* Effect.provide(migrate, postgres(Redacted.make(DATABASE_URL)), { local: true })
+      return ConfiguredDatabase.pipe(Layer.provide(testConfig({ DATABASE_URL, ...limits })))
+    }),
+  )
+
+const backendPid = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) => sql<{ pid: number }>`SELECT pg_backend_pid() AS pid`,
+).pipe(Effect.map(([row]) => row?.pid))
+
+/** Reads the products over HTTP, and says how long the answer took. */
+const products = Effect.gen(function* () {
+  const startedAt = performance.now()
+  const response = yield* HttpClient.get("/products")
+  const body = yield* response.json
+  return { status: response.status, body, durationMs: performance.now() - startedAt }
+})
+
+const internalError = { _tag: "InternalError", message: "Something went wrong" }
+
+describe.skipIf(testServerUrl === undefined)("the limits on Postgres", () => {
+  it.live("stop a query that takes too long, and keep its connection", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const pid = yield* backendPid
+
+      // Several times, because a connection left in a bad state may fail only later.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const error = yield* Effect.flip(sql`SELECT pg_sleep(20)::text`)
+        assert.strictEqual(error.reason._tag, "StatementTimeoutError")
+        assert.strictEqual(yield* backendPid, pid)
+      }
+
+      const inTransaction = Effect.andThen(
+        addUser("ada@example.com"),
+        sql`SELECT pg_sleep(20)::text`,
+      )
+      const error = yield* Effect.flip(sql.withTransaction(inTransaction))
+      assert.propertyVal(error.reason, "_tag", "StatementTimeoutError")
+      assert.deepStrictEqual(yield* emails, [])
+      assert.strictEqual(yield* backendPid, pid)
+    }).pipe(
+      Effect.provide(
+        limitedDatabase({ DATABASE_POOL_SIZE: "1", DATABASE_QUERY_TIMEOUT: "500 millis" }),
+      ),
+    ),
+  )
+
+  it.live("answer a request whose query takes too long with a 500, and serve the next", () => {
+    const logs: Array<string> = []
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const pid = yield* backendPid
+      // Makes reading the products slow, also when there are none.
+      yield* sql`ALTER TABLE products RENAME TO all_products`
+      yield* sql`
+        CREATE VIEW products AS
+        SELECT * FROM all_products WHERE (SELECT pg_sleep(20)) IS NOT NULL
+      `
+      const slow = yield* products
+      assert.strictEqual(slow.status, 500)
+      assert.deepStrictEqual(slow.body, internalError)
+      assert.include(logs.join(), "canceling statement due to statement timeout")
+
+      yield* sql`DROP VIEW products`
+      yield* sql`ALTER TABLE all_products RENAME TO products`
+      assert.strictEqual((yield* products).status, 200)
+      assert.strictEqual(yield* backendPid, pid)
+    }).pipe(
+      Effect.provide(
+        testServer(Routes, { logs }).pipe(
+          Layer.provideMerge(
+            limitedDatabase({ DATABASE_POOL_SIZE: "1", DATABASE_QUERY_TIMEOUT: "500 millis" }),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it.live("answer a request with a 500 when no connection becomes free in time", () => {
+    const logs: Array<string> = []
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const refused = yield* sql.withTransaction(products)
+      assert.strictEqual(refused.status, 500)
+      assert.deepStrictEqual(refused.body, internalError)
+      assert.isAtLeast(refused.durationMs, 290)
+      assert.include(logs.join(), "Timed out waiting for a pooled connection")
+
+      assert.strictEqual((yield* products).status, 200)
+    }).pipe(
+      Effect.provide(
+        testServer(Routes, { logs }).pipe(
+          Layer.provideMerge(
+            limitedDatabase({ DATABASE_POOL_SIZE: "1", DATABASE_ACQUIRE_TIMEOUT: "300 millis" }),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it.live("never open more connections than the pool may have", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const query = sql<{ pid: number }>`SELECT pg_backend_pid() AS pid, pg_sleep(0.1)::text`
+      const rows = yield* Effect.all(
+        Array.from({ length: 12 }, () => query),
+        {
+          concurrency: "unbounded",
+        },
+      )
+      assert.strictEqual(new Set(rows.flat().map(({ pid }) => pid)).size, 3)
+      const open = yield* sql<{ pid: number }>`
+        SELECT pid FROM pg_stat_activity
+        WHERE datname = current_database() AND backend_type = 'client backend'
+      `
+      assert.lengthOf(open, 3)
+    }).pipe(Effect.provide(limitedDatabase({ DATABASE_POOL_SIZE: "3" }))),
   )
 })
 
