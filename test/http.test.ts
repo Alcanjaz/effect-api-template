@@ -1,4 +1,5 @@
 import { createServer, type Socket } from "node:net"
+import { tmpdir } from "node:os"
 import { assert, describe, it, layer } from "@effect/vitest"
 import { Effect, Layer, Redacted, Schema } from "effect"
 import { HttpBody, HttpClient } from "effect/http"
@@ -15,7 +16,7 @@ import { RequestErrors } from "../src/core/errors.ts"
 import { postgres } from "../src/core/database.ts"
 import { serveApi } from "../src/core/http.ts"
 import { Routes } from "../src/server.ts"
-import { serverAddress, testDatabase, testServer } from "./support.ts"
+import { run, serverAddress, testDatabase, testServer } from "./support.ts"
 
 class TeapotEmpty extends Schema.TaggedError<TeapotEmpty, { readonly brand: unique symbol }>()(
   "TeapotEmpty",
@@ -243,6 +244,56 @@ describe("without a database", () => {
       }),
     )
   }
+})
+
+describe("PUBLIC_DOCS", () => {
+  const settings = {
+    DATABASE_URL: "postgres://shop@db.example/shop",
+    JWT_SECRET: "a".repeat(32),
+  }
+  const production = { ...settings, NODE_ENV: "production" }
+
+  for (const [name, env] of [
+    ["isn't set in production", production],
+    ["isn't set in any other environment", { ...settings, NODE_ENV: "staging" }],
+    ["is false", { ...production, PUBLIC_DOCS: "false" }],
+  ] as const) {
+    it.live(`hides the docs outside development when it ${name}`, () =>
+      Effect.gen(function* () {
+        for (const path of ["/docs", "/openapi.json"]) {
+          const response = yield* HttpClient.get(path)
+          assert.strictEqual(response.status, 404)
+          assert.deepStrictEqual(yield* response.json, {
+            _tag: "RouteNotFound",
+            message: `No route for GET ${path}`,
+          })
+        }
+        assert.strictEqual((yield* HttpClient.get("/health/live")).status, 200)
+      }).pipe(Effect.provide(testServer(appRoutes, { env }))),
+    )
+  }
+
+  for (const [name, env] of [
+    ["outside development when it is true", { ...production, PUBLIC_DOCS: "true" }],
+    ["in development even when it is false", { PUBLIC_DOCS: "false" }],
+  ] as const) {
+    it.live(`serves the docs ${name}`, () =>
+      Effect.gen(function* () {
+        assert.strictEqual((yield* HttpClient.get("/docs")).status, 200)
+        const openapi = yield* HttpClient.get("/openapi.json")
+        assert.nestedProperty(yield* openapi.json, "paths./health/live")
+      }).pipe(Effect.provide(testServer(appRoutes, { env }))),
+    )
+  }
+
+  it.live("stops the server when it is invalid, and is named", () =>
+    Effect.gen(function* () {
+      const env = { ...production, UPLOAD_DIR: tmpdir(), PUBLIC_DOCS: "maybe" }
+      const { succeeded, output } = yield* run("src/main.ts", env)
+      assert.isFalse(succeeded)
+      assert.include(output, "PUBLIC_DOCS")
+    }),
+  )
 })
 
 const allowedOrigin = (path: string, origin: string, corsOrigins?: string) =>
