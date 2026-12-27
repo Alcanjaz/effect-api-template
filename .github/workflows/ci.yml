@@ -138,7 +138,7 @@ jobs:
             echo "It connected without DATABASE_CA" && exit 1
           fi
           cat refused.log
-          grep --quiet UNABLE_TO_VERIFY_LEAF_SIGNATURE refused.log
+          grep --quiet "unable to verify the first certificate" refused.log
           DATABASE_CA="$(cat ca.crt)"
           export DATABASE_CA
           migrate --env DATABASE_CA | grep "Applied 1 users"
