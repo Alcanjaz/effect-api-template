@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { resolve } from "node:path"
@@ -135,6 +135,13 @@ const freePort = Effect.callback<string>((resume) => {
   })
 })
 
+const programEnv = (PORT: string, env: Record<string, string>) => ({
+  PATH: process.env["PATH"],
+  NODE_ENV: "production",
+  PORT,
+  ...env,
+})
+
 /** Runs one of our programs until it exits, in production unless `env` says otherwise. */
 export const run = (
   file: string,
@@ -148,7 +155,7 @@ export const run = (
         [resolve(file), ...(options.args ?? [])],
         {
           cwd: options.cwd,
-          env: { PATH: process.env["PATH"], NODE_ENV: "production", PORT, ...env },
+          env: programEnv(PORT, env),
         },
         (error, stdout, stderr) =>
           resume(Effect.succeed({ succeeded: error === null, output: stdout + stderr })),
@@ -156,3 +163,51 @@ export const run = (
       return Effect.sync(() => child.kill())
     }),
   )
+
+/** Starts the server as its own program, for a test that stops it. Returns once it answers. */
+export const start = Effect.fnUntraced(function* (env: Record<string, string>) {
+  const PORT = yield* freePort
+  const url = `http://127.0.0.1:${PORT}`
+  let output = ""
+  const child = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const started = spawn(process.execPath, [resolve("src/main.ts")], {
+        env: programEnv(PORT, env),
+      })
+      started.stdout.on("data", (chunk) => (output += chunk))
+      started.stderr.on("data", (chunk) => (output += chunk))
+      return started
+    }),
+    (running) => Effect.sync(() => running.kill("SIGKILL")),
+  )
+  // Null when a signal killed it.
+  const exited = new Promise<number | null>((done) => child.once("exit", done))
+  // While it is still starting, it answers 503.
+  const answers = Effect.promise(() =>
+    fetch(`${url}/health/live`).then(
+      ({ ok }) => ok,
+      () => false,
+    ),
+  )
+  const waitUntil = (expected: boolean) =>
+    answers.pipe(
+      Effect.delay("50 millis"),
+      Effect.repeat({ until: (answered) => answered === expected }),
+    )
+  yield* Effect.raceFirst(
+    waitUntil(true),
+    Effect.flatMap(
+      Effect.promise(() => exited),
+      () => Effect.die(new Error(`The server didn't start:\n${output}`)),
+    ),
+  )
+  return {
+    url,
+    exitCode: Effect.promise(() => exited),
+    /** Tells it to stop, and returns once it takes no new connections. */
+    stop: Effect.andThen(
+      Effect.sync(() => child.kill("SIGTERM")),
+      waitUntil(false),
+    ),
+  }
+})
