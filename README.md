@@ -115,7 +115,7 @@ Outside development, connections to the database always use TLS, and the server'
 - `sslmode=require`, `verify-ca` and `verify-full` all do the same as the default, including the check of the certificate and its host name. In development, where the default is no TLS, they turn it on.
 - `sslmode=prefer` and `sslmode=allow` are refused, because they may connect without TLS and not say so.
 
-If the certificate comes from a private CA, as with some hosted databases, put the CA's certificate in `DATABASE_CA`. It holds the text of the file, not its path, and can have several certificates:
+If the certificate comes from a private CA, as with some hosted databases, put the CA's certificate in `DATABASE_CA`. It holds the text of the file, not its path, and can have several certificates. Setting it turns TLS on in development too, unless the URL has `sslmode=disable`:
 
 ```bash
 DATABASE_CA="$(cat ca.crt)" DATABASE_URL=postgres://... pnpm db:migrate
@@ -131,7 +131,7 @@ Nobody can sign up as an admin. Sign up normally, then run:
 pnpm admin:grant ada@example.com
 ```
 
-This uses the database in `DATABASE_URL`, or the local one in `.pglite/` when that isn't set, and says which one it changed. Only one program can use the local database at a time, so stop `pnpm dev` first. With `NODE_ENV=production`, `DATABASE_URL` is required.
+This uses the database in `DATABASE_URL`, or the local one in `.pglite/` when that isn't set, and says which one it changed. Only one program can use the local database at a time, so stop `pnpm dev` first. For a production database, also set `NODE_ENV=production`: `DATABASE_URL` is then required, and the connection uses TLS. See [Database](#database).
 
 Each client gets 10 logins per email and 100 in all every 15 minutes, right or wrong, and 20 signups an hour, also counting emails that are taken. After that it gets a 429. The numbers are in `src/modules/users/limits.ts`. The counts are kept in memory, so several copies of the server count separately.
 
