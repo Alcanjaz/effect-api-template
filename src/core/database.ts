@@ -38,7 +38,10 @@ export const postgres = (
     readonly requireTls?: boolean
     readonly ca?: Option.Option<Redacted.Redacted>
     readonly poolSize?: number
-    /** How long a query may wait for a connection, including the time to open one. */
+    /**
+     * How long a query may wait for a connection. The driver also gives up on opening one after
+     * 5 seconds, or after the URL's `connect_timeout`, so a longer time here doesn't extend that.
+     */
     readonly acquireTimeout?: Duration.Duration
     /** How long Postgres may work on a query before it stops it. */
     readonly queryTimeout?: Duration.Duration

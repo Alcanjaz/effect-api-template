@@ -69,7 +69,7 @@ The server checks these when it starts. If one is missing or invalid, it stops a
 | `DATABASE_URL`             | none                      | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
 | `DATABASE_CA`              | none                      | Certificates to trust for the database instead of the public ones, as PEM text. See [Database](#database)                                  |
 | `DATABASE_POOL_SIZE`       | `10`                      | The most connections to the database that one copy of the server opens                                                                     |
-| `DATABASE_ACQUIRE_TIMEOUT` | `5 seconds`               | How long a request waits for a free connection, or for a new one to open, before it gets a 500                                             |
+| `DATABASE_ACQUIRE_TIMEOUT` | `5 seconds`               | How long a request waits for a connection before it gets a 500. See [Database](#database)                                                  |
 | `DATABASE_QUERY_TIMEOUT`   | `30 seconds`              | How long a query may take before Postgres stops it and the request gets a 500. See [Database](#database)                                   |
 | `JWT_SECRET`               | generated in development  | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
 | `CORS_ORIGINS`             | none                      | Comma-separated origins that browsers may call the API from                                                                                |
@@ -124,7 +124,9 @@ If the certificate comes from a private CA, as with some hosted databases, put t
 DATABASE_CA="$(cat ca.crt)" DATABASE_URL=postgres://... pnpm db:migrate
 ```
 
-`DATABASE_ACQUIRE_TIMEOUT` and `DATABASE_QUERY_TIMEOUT` take a number and a unit, such as `500 millis`, `5 seconds` or `2 minutes`. Migrations have no query timeout, because one may rightly take minutes. PGlite has one connection and can't stop a query, so these settings do nothing without `DATABASE_URL`.
+`DATABASE_ACQUIRE_TIMEOUT` and `DATABASE_QUERY_TIMEOUT` take a number and a unit, such as `500 millis`, `5 seconds` or `2 minutes`. Opening a new connection counts towards the first, and has a limit of its own: 5 seconds, or the number of seconds in `?connect_timeout=` at the end of `DATABASE_URL`. For a database that is slow to accept connections, raise both.
+
+Migrations have no query timeout, because one may rightly take minutes. PGlite has one connection and can't stop a query, so these settings do nothing without `DATABASE_URL`.
 
 ## Users
 

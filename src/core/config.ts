@@ -122,7 +122,7 @@ export class AppConfig extends Context.Service<
     readonly databaseCa: Option.Option<Redacted.Redacted>
     /** How many connections this copy of the server may have. */
     readonly databasePoolSize: number
-    /** How long a query may wait for a connection, including the time to open one. */
+    /** How long a query may wait for a connection. Opening one has its own limit too. */
     readonly databaseAcquireTimeout: Duration.Duration
     /** How long Postgres may work on a query before it stops it. */
     readonly databaseQueryTimeout: Duration.Duration
