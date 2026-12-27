@@ -17,7 +17,8 @@ const HttpServer = Layer.unwrap(
 /**
  * Stopping closes only the connections that are idle at that moment. One whose request finishes
  * later would stay open for the whole timeout and hold up the stop, so this shortens it. Node
- * waits a second longer than it tells the client, and 0 would mean no timeout.
+ * adds a second to the value, and 0 would mean no timeout. A request that is already open still
+ * tells its client 65 seconds.
  */
 const CloseIdleWhenStopping = Layer.effectDiscard(
   Effect.addFinalizer(() =>
