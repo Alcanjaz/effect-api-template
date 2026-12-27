@@ -75,6 +75,7 @@ The server checks these when it starts. If one is missing or invalid, it stops a
 | `CORS_ORIGINS`             | none                      | Comma-separated origins that browsers may call the API from                                                                                |
 | `TRUSTED_PROXIES`          | none                      | Comma-separated networks of your own proxies, such as `10.0.0.0/8`, or `192.0.2.1/32` for one address. See [Users](#users)                 |
 | `UPLOAD_DIR`               | `.uploads` in development | Folder for product images. It must exist and the server must be able to write to it. Required unless `NODE_ENV` is unset or `development`  |
+| `PUBLIC_DOCS`              | `false`                   | `true` serves `/docs` and `/openapi.json` outside development. Otherwise both answer 404 there. Development always serves them             |
 
 ## Try it by hand
 
@@ -101,6 +102,13 @@ Inside a container, `localhost` is the container itself, so `DATABASE_URL` needs
 To make someone an admin, run `node src/admin-grant.ts <email>` the way the second command runs the migrations.
 
 When told to stop, the server takes no new connections and gives open requests up to 20 seconds to finish. Docker kills a container after 10 unless told otherwise, hence `--stop-timeout 30`.
+
+## Health checks
+
+- `GET /health/live` answers 200 as long as the server runs. Use it for load balancers, and for anything else that replaces a container when a check fails.
+- `GET /health/ready` also asks the database, and answers 503 if that fails or takes more than 2 seconds. Use it to check a deployment: when it answers 200, the new version runs and reaches its database.
+
+Don't point a load balancer at `/health/ready`. In a database outage every copy of the server fails that check at once, so the load balancer would replace healthy containers, and the new ones would fail too.
 
 ## Database
 
