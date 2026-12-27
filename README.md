@@ -19,7 +19,7 @@ The API runs on http://localhost:3000, with its docs at http://localhost:3000/do
 
 ## Where it comes from
 
-This repository began in 2018 as practice: a shop API on Express and MongoDB, written while following [Academind's Node.js course](https://www.youtube.com/watch?v=0oXYLzuucwE&list=PL55RiY5tL51q4D-B63KBnygU6opNPFk_q). It is still in the git history, and it did not age well.
+This repository began in 2018 as practice: a shop API on Express and MongoDB, written while following [Academind's Node.js course](https://www.youtube.com/watch?v=0oXYLzuucwE&list=PL55RiY5tL51q4D-B63KBnygU6opNPFk_q). That version is no longer in the git history. It did not age well:
 
 - It no longer starts. An old JWT package needs something that Node 25 removed.
 - Ordering a product that didn't exist crashed the whole server. So did `DELETE /orders/` with an id that wasn't one.
