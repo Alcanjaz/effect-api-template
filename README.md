@@ -67,6 +67,7 @@ The server checks these when it starts. If one is missing or invalid, it stops a
 | ----------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `PORT`            | `3000`                    | Port the server listens on                                                                                                                 |
 | `DATABASE_URL`    | none                      | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
+| `DATABASE_CA`     | none                      | Certificates to trust for the database instead of the public ones, as PEM text. See [Database](#database)                                  |
 | `JWT_SECRET`      | generated in development  | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
 | `CORS_ORIGINS`    | none                      | Comma-separated origins that browsers may call the API from                                                                                |
 | `TRUSTED_PROXIES` | none                      | Comma-separated networks of your own proxies, such as `10.0.0.0/8`, or `192.0.2.1/32` for one address. See [Users](#users)                 |
@@ -92,7 +93,7 @@ docker run --detach --name api --publish 3000:3000 --stop-timeout 30 \
   --env UPLOAD_DIR=/uploads --volume uploads:/uploads api
 ```
 
-Inside a container, `localhost` is the container itself, so `DATABASE_URL` needs the database's real host name. The server speaks plain HTTP. Put a proxy that handles HTTPS in front of it, and set `TRUSTED_PROXIES` to the address it connects from.
+Inside a container, `localhost` is the container itself, so `DATABASE_URL` needs the database's real host name. It also needs `?sslmode=disable` at the end if that database has no TLS. The server speaks plain HTTP. Put a proxy that handles HTTPS in front of it, and set `TRUSTED_PROXIES` to the address it connects from.
 
 To make someone an admin, run `node src/admin-grant.ts <email>` the way the second command runs the migrations.
 
@@ -107,6 +108,18 @@ DATABASE_URL=postgres://... pnpm db:migrate
 ```
 
 Give a new migration the highest number. One numbered below the last applied migration is skipped without a warning.
+
+Outside development, connections to the database always use TLS, and the server's certificate is checked. The end of `DATABASE_URL` can change that:
+
+- `?sslmode=disable` turns TLS off, for a database on the same machine or a private network. Passwords and data then travel in plain text.
+- `sslmode=require`, `verify-ca` and `verify-full` all do the same as the default, including the check of the certificate and its host name. In development, where the default is no TLS, they turn it on.
+- `sslmode=prefer` and `sslmode=allow` are refused, because they may connect without TLS and not say so.
+
+If the certificate comes from a private CA, as with some hosted databases, put the CA's certificate in `DATABASE_CA`. It holds the text of the file, not its path, and can have several certificates:
+
+```bash
+DATABASE_CA="$(cat ca.crt)" DATABASE_URL=postgres://... pnpm db:migrate
+```
 
 ## Users
 
@@ -181,4 +194,4 @@ pnpm test
 pnpm format  # fix formatting
 ```
 
-Tests use PGlite. To run them on a Postgres server, set `TEST_DATABASE_URL` to one where they may create databases. The tests create new ones and delete them afterwards.
+Tests use PGlite. To run them on a Postgres server, set `TEST_DATABASE_URL` to one where they may create databases, with `?sslmode=disable` at the end if it has no TLS. The tests create new ones and delete them afterwards.

@@ -66,7 +66,7 @@ jobs:
           --health-timeout 5s
           --health-retries 15
     env:
-      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -95,7 +95,7 @@ jobs:
           --health-timeout 5s
           --health-retries 15
     env:
-      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,6 +112,36 @@ jobs:
             http://localhost:3000/health/ready
       - name: Check that it doesn't run as root
         run: test "$(docker exec api id -u)" -ne 0
+      # The server above has no TLS. This one does, with a certificate from a CA made here.
+      - name: Migrate over TLS, which needs DATABASE_CA when the CA is private
+        env:
+          IMAGE: ${{ job.services.postgres.id }}
+          DATABASE_URL: postgres://postgres:postgres@localhost:5433/postgres
+        run: |
+          cd "$(mktemp -d)"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -subj "/CN=Test CA"
+          openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=server"
+          echo "subjectAltName=DNS:localhost" > names
+          openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial \
+            -extfile names -out server.crt
+          # Postgres runs as user 999 in its image, and refuses a key that others can read.
+          chmod 755 .
+          sudo chown 999 server.key
+          docker run --detach --name postgres-tls --publish 5433:5432 --volume "$PWD:/tls:ro" \
+            --env POSTGRES_PASSWORD=postgres "$(docker inspect --format '{{.Config.Image}}' "$IMAGE")" \
+            -c ssl=on -c ssl_cert_file=/tls/server.crt -c ssl_key_file=/tls/server.key
+          # Over TCP, because the image first starts a server that only listens on a socket.
+          timeout 60 sh -c \
+            'until docker exec postgres-tls pg_isready --host localhost --username postgres; do sleep 1; done'
+          migrate() { docker run --rm --network host --env DATABASE_URL "$@" api node src/migrate.ts 2>&1; }
+          if migrate > refused.log; then
+            echo "It connected without DATABASE_CA" && exit 1
+          fi
+          cat refused.log
+          grep --quiet UNABLE_TO_VERIFY_LEAF_SIGNATURE refused.log
+          DATABASE_CA="$(cat ca.crt)"
+          export DATABASE_CA
+          migrate --env DATABASE_CA | grep "Applied 1 users"
       # The signup is sent in two halves, with the order to stop in between.
       - name: Stop it during a request, which it should finish
         run: |
@@ -135,6 +165,8 @@ jobs:
           test "$(docker inspect --format '{{.State.ExitCode}}' api)" -eq 130
       - if: ${{ !cancelled() }}
         run: docker logs api
+      - if: ${{ !cancelled() }}
+        run: docker logs postgres-tls
 
   # Not a required check: a new advisory shouldn't block unrelated work.
   audit:

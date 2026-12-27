@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
+import { rootCertificates } from "node:tls"
 import { inspect } from "node:util"
 import { Effect, Option, Redacted } from "effect"
 import { AppConfig, JwtSecret } from "../src/core/config.ts"
@@ -26,6 +27,7 @@ describe("config", () => {
           development: true,
           production: false,
           databaseUrl: Option.none(),
+          databaseCa: Option.none(),
         },
       )
     }),
@@ -81,6 +83,46 @@ describe("config", () => {
           assert.notInclude(JSON.stringify(error), "hunter2")
         }),
     ),
+  )
+
+  it.effect("refuses an sslmode that may fall back to plain text, without showing the URL", () =>
+    Effect.forEach(
+      ["sslmode=prefer", "sslmode=allow", "sslmode=prefer&sslmode=require"].flatMap((query) =>
+        ["development", "production"].map((NODE_ENV) => ({ query, NODE_ENV })),
+      ),
+      ({ query, NODE_ENV }) =>
+        Effect.gen(function* () {
+          const DATABASE_URL = `postgres://shop:hunter2@db.example/shop?${query}`
+          const error = yield* Effect.flip(read({ NODE_ENV, DATABASE_URL }))
+          assert.include(String(error), "DATABASE_URL")
+          assert.include(String(error), "sslmode=disable")
+          const everything = inspect(error, { depth: null, showHidden: true }) + String(error)
+          assert.notInclude(everything, "hunter2")
+        }),
+    ),
+  )
+
+  it.effect("accepts certificates in DATABASE_CA, and names it when one can't be read", () =>
+    Effect.gen(function* () {
+      const [first = "", second = ""] = rootCertificates
+      for (const DATABASE_CA of [first, `${first}\n${second}\n`, first.replaceAll("\n", "\r\n")]) {
+        const { databaseCa } = yield* read({ DATABASE_CA })
+        assert.deepStrictEqual(Option.map(databaseCa, Redacted.value), Option.some(DATABASE_CA))
+      }
+      const broken = "-----BEGIN CERTIFICATE-----\nhunter2\n-----END CERTIFICATE-----"
+      for (const DATABASE_CA of [
+        "hunter2",
+        broken,
+        `${first}\n${broken}`,
+        first.replaceAll("\n", "\\n"),
+        "-----BEGIN PRIVATE KEY-----\nhunter2\n-----END PRIVATE KEY-----",
+      ]) {
+        const error = yield* Effect.flip(read({ DATABASE_CA }))
+        assert.include(String(error), "DATABASE_CA")
+        const everything = inspect(error, { depth: null, showHidden: true }) + String(error)
+        assert.notInclude(everything, "hunter2")
+      }
+    }),
   )
 
   it.effect("generates a different JWT_SECRET for each development run", () =>
