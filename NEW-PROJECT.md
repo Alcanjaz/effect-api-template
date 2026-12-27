@@ -49,7 +49,7 @@ rm migrations/0002_products.ts migrations/0003_orders.ts
 rm -r bruno/products bruno/orders bruno/cleanup/delete-a-product.yml
 ```
 
-If you have run `pnpm dev` in this copy, delete its data too. The old database remembers three migrations, so it would skip your next one without a warning.
+If you have run `pnpm dev` in this copy, delete its data too. The old database still has the shop's tables, and remembers four migrations: it would skip a new one numbered `0004` or lower without a warning.
 
 ```bash
 rm -rf .pglite .pglite.lock .uploads
@@ -138,7 +138,7 @@ Both are free for public repositories. Private ones may need a paid plan.
 Copy the shape of `src/modules/users/`: `endpoints.ts` says what the API accepts and returns, `handlers.ts` connects that to the logic, and the logic and SQL have a file of their own. Then:
 
 - Add its group to `src/api.ts` and its handlers to `src/server.ts`, next to `HealthHandlers`.
-- Add its migration as `migrations/0002_<name>.ts`.
+- Add its migration to `migrations/` with the highest number, which is `0005_<name>.ts` for your first one. Don't fill the gap that the shop left: a number below the last applied migration is skipped without a warning.
 - Add its tests in `test/`. `account` in `test/support.ts` gives you a logged-in user or admin.
 
 The shop is the longer example, with lists, uploads and references between tables. It stays readable in the [template](https://github.com/Alcanjaz/effect-api-template). `src/core/pagination.ts` was tested through the shop, so test your first list endpoint well.
