@@ -4,11 +4,13 @@ import { Deferred, Effect, Fiber, Layer, Redacted } from "effect"
 import { Base64Url } from "effect/encoding"
 import { HttpBody, HttpClient, HttpClientRequest } from "effect/http"
 import { HttpApiClient } from "effect/http-api"
+import { RateLimiter } from "effect/persistence"
 import { SqlClient } from "effect/sql"
 import { TestClock } from "effect/testing"
 import { Api } from "../src/api.ts"
 import { AccessTokens, UserId } from "../src/core/auth.ts"
 import { JwtSecret } from "../src/core/config.ts"
+import { LimitStoreLive } from "../src/modules/users/limit-store.ts"
 import {
   clientLoginLimit,
   clientNetwork,
@@ -58,6 +60,15 @@ const getMe = (headers: Record<string, string>) =>
     const response = yield* HttpClient.get("/users/me", { headers })
     return { status: response.status, body: yield* response.json }
   })
+
+/**
+ * Makes the counts of logins and signups older. Their time comes from the database, so the test
+ * clock doesn't change it.
+ */
+const ageCounts = Effect.fnUntraced(function* (minutes: number) {
+  const sql = yield* SqlClient.SqlClient
+  yield* sql`UPDATE auth_limits SET expires_at = expires_at - ${minutes}::int * interval '1 minute'`
+})
 
 const unauthorized = {
   status: 401,
@@ -242,9 +253,11 @@ layer(server())("logging in", (it) => {
       assert.strictEqual(yield* errorTag(logIn("LIMITED@example.com")), "TooManyLogins")
       yield* logIn("other@example.com")
 
-      yield* TestClock.adjust("14 minutes")
-      assert.strictEqual((yield* attempt("correct horse")).status, 429)
-      yield* TestClock.adjust("1 minute")
+      yield* ageCounts(14)
+      const last = yield* attempt("correct horse")
+      assert.strictEqual(last.status, 429)
+      assert.include(last.text, "Try again in 1 min")
+      yield* ageCounts(1)
       assert.strictEqual((yield* attempt("correct horse")).status, 200)
     }),
   )
@@ -284,14 +297,14 @@ layer(server())("one client", (it) => {
       assert.strictEqual(yield* signupFrom("192.0.2.7", "late@example.com"), 429)
       yield* logIn("taken@example.com")
 
-      yield* TestClock.adjust("1 hour")
+      yield* ageCounts(60)
       yield* signUp("late@example.com")
     }),
   )
 
   it.effect("can only try so many logins, whatever the email", () =>
     Effect.gen(function* () {
-      yield* TestClock.adjust("1 hour")
+      yield* ageCounts(60)
       const statuses = yield* Effect.forEach(
         Array.from({ length: clientLoginLimit + 5 }, (_, i) => `guess${i}@example.com`),
         (email) => loginFrom("192.0.2.7", email),
@@ -337,6 +350,112 @@ layer(server([], behindProxy))("clients behind a trusted proxy", (it) => {
       assert.strictEqual(yield* signupFrom("192.0.2.1", email), 429)
       assert.strictEqual(yield* signupFrom("192.0.2.2", email), 409)
     }),
+  )
+})
+
+/** Starts one more server on the test's database, for as long as `use` runs. */
+const onNewServer = <A, E, R>(use: Effect.Effect<A, E, R>) =>
+  use.pipe(Effect.provide(testServer(Routes, { env: { JWT_SECRET } }), { local: true }))
+
+/** How often each status came back. */
+const tally = (statuses: ReadonlyArray<number>) =>
+  Object.fromEntries(
+    [...new Set(statuses)].map((status) => [status, statuses.filter((s) => s === status).length]),
+  )
+
+/** Sends `each` request to two servers at the same time, 15 to each. */
+const together = (each: (i: number) => ReturnType<typeof post>) => {
+  const half = (start: number) =>
+    onNewServer(
+      Effect.forEach(
+        Array.from({ length: 15 }, (_, i) => start + i),
+        each,
+        { concurrency: "unbounded" },
+      ),
+    )
+  return Effect.map(Effect.all([half(0), half(15)], { concurrency: "unbounded" }), ([one, other]) =>
+    tally([...one, ...other].map(({ status }) => status)),
+  )
+}
+
+layer(testDatabase)("servers on one database", (it) => {
+  it.effect("share the limit on logins, also when they arrive together", () =>
+    Effect.gen(function* () {
+      const logins = together(() => attempt("wrong"))
+      assert.deepStrictEqual(yield* logins, { 401: loginLimit, 429: 30 - loginLimit })
+      // Now they all find a count whose window has passed, and only one may start it again.
+      yield* ageCounts(15)
+      assert.deepStrictEqual(yield* logins, { 401: loginLimit, 429: 30 - loginLimit })
+    }),
+  )
+
+  it.effect("share the limit on signups, also when they arrive together", () =>
+    Effect.gen(function* () {
+      const signups = yield* together((i) =>
+        post("/auth/signup", { email: `new${i}@example.com`, password: "correct horse" }),
+      )
+      assert.deepStrictEqual(signups, { 201: signupLimit, 429: 30 - signupLimit })
+    }),
+  )
+
+  it.effect("keep the counts when they restart", () =>
+    Effect.gen(function* () {
+      const login = post("/auth/login", { email: "restart@example.com", password: "wrong" })
+      const before = yield* onNewServer(Effect.replicateEffect(login, loginLimit))
+      assert.deepStrictEqual(tally(before.map(({ status }) => status)), { 401: loginLimit })
+      assert.strictEqual((yield* onNewServer(login)).status, 429)
+    }),
+  )
+})
+
+/** Waits in real time, which `it.effect` doesn't have a clock for. */
+const eventually = <E, R>(condition: Effect.Effect<boolean, E, R>) =>
+  condition.pipe(
+    Effect.delay("20 millis"),
+    Effect.repeat({ until: (met) => met }),
+    TestClock.withLive,
+  )
+
+describe("the counts of logins and signups", () => {
+  const logs: Array<string> = []
+
+  it.effect("are deleted after their window, also when the database failed before", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const keys = Effect.map(sql<{ key: string }>`SELECT key FROM auth_limits`, (rows) =>
+        rows.map(({ key }) => key.split(" ")[0]),
+      )
+      yield* join("ada@example.com")
+      assert.sameMembers(yield* keys, ["signup", "login", "login"])
+
+      yield* sql`ALTER TABLE auth_limits RENAME TO away`
+      yield* TestClock.adjust("1 minute")
+      yield* eventually(Effect.sync(() => logs.join().includes("Could not delete old login")))
+      yield* sql`ALTER TABLE away RENAME TO auth_limits`
+
+      yield* ageCounts(15)
+      yield* TestClock.adjust("1 minute")
+      yield* eventually(Effect.map(keys, (left) => left.length < 3))
+      // The window of a signup is longer.
+      assert.deepStrictEqual(yield* keys, ["signup"])
+    }).pipe(Effect.provide(server(logs))),
+  )
+})
+
+describe("the store of the counts", () => {
+  it.effect("says what it doesn't support", () =>
+    Effect.gen(function* () {
+      const { consume } = yield* RateLimiter.RateLimiter
+      const options = { key: "test", limit: 1, window: "1 minute" } as const
+      const bucket = yield* Effect.flip(consume({ ...options, algorithm: "token-bucket" }))
+      assert.include(bucket.message, "doesn't support token buckets")
+      const delay = yield* Effect.flip(consume({ ...options, onExceeded: "delay" }))
+      assert.include(delay.message, "doesn't support delaying requests")
+    }).pipe(
+      Effect.provide(
+        RateLimiter.layer.pipe(Layer.provide(LimitStoreLive), Layer.provide(testDatabase)),
+      ),
+    ),
   )
 })
 

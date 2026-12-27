@@ -63,15 +63,19 @@ Every pull request is checked for format, lint and types, tested on PGlite and o
 
 The server checks these when it starts. If one is missing or invalid, it stops and names it.
 
-| Setting           | Default                   | What it does                                                                                                                               |
-| ----------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PORT`            | `3000`                    | Port the server listens on                                                                                                                 |
-| `DATABASE_URL`    | none                      | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
-| `DATABASE_CA`     | none                      | Certificates to trust for the database instead of the public ones, as PEM text. See [Database](#database)                                  |
-| `JWT_SECRET`      | generated in development  | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
-| `CORS_ORIGINS`    | none                      | Comma-separated origins that browsers may call the API from                                                                                |
-| `TRUSTED_PROXIES` | none                      | Comma-separated networks of your own proxies, such as `10.0.0.0/8`, or `192.0.2.1/32` for one address. See [Users](#users)                 |
-| `UPLOAD_DIR`      | `.uploads` in development | Folder for product images. It must exist and the server must be able to write to it. Required unless `NODE_ENV` is unset or `development`  |
+| Setting                    | Default                   | What it does                                                                                                                               |
+| -------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PORT`                     | `3000`                    | Port the server listens on                                                                                                                 |
+| `DATABASE_URL`             | none                      | Postgres to use, such as `postgres://user:password@host:5432/name`. Required unless `NODE_ENV` is unset or `development`                   |
+| `DATABASE_CA`              | none                      | Certificates to trust for the database instead of the public ones, as PEM text. See [Database](#database)                                  |
+| `DATABASE_POOL_SIZE`       | `10`                      | The most connections to the database that one copy of the server opens                                                                     |
+| `DATABASE_ACQUIRE_TIMEOUT` | `5 seconds`               | How long a request waits for a connection before it gets a 500. See [Database](#database)                                                  |
+| `DATABASE_QUERY_TIMEOUT`   | `30 seconds`              | How long a query may take before Postgres stops it and the request gets a 500. See [Database](#database)                                   |
+| `JWT_SECRET`               | generated in development  | Signs access tokens. At least 32 bytes, such as the output of `openssl rand -hex 32`. Required unless `NODE_ENV` is unset or `development` |
+| `CORS_ORIGINS`             | none                      | Comma-separated origins that browsers may call the API from                                                                                |
+| `TRUSTED_PROXIES`          | none                      | Comma-separated networks of your own proxies, such as `10.0.0.0/8`, or `192.0.2.1/32` for one address. See [Users](#users)                 |
+| `UPLOAD_DIR`               | `.uploads` in development | Folder for product images. It must exist and the server must be able to write to it. Required unless `NODE_ENV` is unset or `development`  |
+| `PUBLIC_DOCS`              | `false`                   | `true` serves `/docs` and `/openapi.json` outside development. Otherwise both answer 404 there. Development always serves them             |
 
 ## Try it by hand
 
@@ -99,6 +103,13 @@ To make someone an admin, run `node src/admin-grant.ts <email>` the way the seco
 
 When told to stop, the server takes no new connections and gives open requests up to 20 seconds to finish. Docker kills a container after 10 unless told otherwise, hence `--stop-timeout 30`.
 
+## Health checks
+
+- `GET /health/live` answers 200 as long as the server runs. Use it for load balancers, and for anything else that replaces a container when a check fails.
+- `GET /health/ready` also asks the database, and answers 503 if that fails or takes more than 2 seconds. Use it to check a deployment: when it answers 200, the new version runs and reaches its database.
+
+Don't point a load balancer at `/health/ready`. In a database outage every copy of the server fails that check at once, so the load balancer would replace healthy containers, and the new ones would fail too.
+
 ## Database
 
 Migrations are the numbered files in `migrations/`. Development and tests apply them on start. In production, run them before starting a new version:
@@ -121,6 +132,10 @@ If the certificate comes from a private CA, as with some hosted databases, put t
 DATABASE_CA="$(cat ca.crt)" DATABASE_URL=postgres://... pnpm db:migrate
 ```
 
+`DATABASE_ACQUIRE_TIMEOUT` and `DATABASE_QUERY_TIMEOUT` take a number and a unit, such as `500 millis`, `5 seconds` or `2 minutes`. Opening a new connection counts towards the first, and has a limit of its own: 5 seconds, or the number of seconds in `?connect_timeout=` at the end of `DATABASE_URL`. For a database that is slow to accept connections, raise both.
+
+Migrations have no query timeout, because one may rightly take minutes. PGlite has one connection and can't stop a query, so these settings do nothing without `DATABASE_URL`.
+
 ## Users
 
 Sign up with `POST /auth/signup` (passwords have 8 to 128 characters) and log in with `POST /auth/login`. Login returns an access token, valid for one hour, to send as `Authorization: Bearer <token>`. In development, tokens also stop working when the server restarts, because it generates a new `JWT_SECRET`. Set one yourself to avoid that.
@@ -133,7 +148,7 @@ pnpm admin:grant ada@example.com
 
 This uses the database in `DATABASE_URL`, or the local one in `.pglite/` when that isn't set, and says which one it changed. Only one program can use the local database at a time, so stop `pnpm dev` first. For a production database, also set `NODE_ENV=production`: `DATABASE_URL` is then required, and the connection uses TLS. See [Database](#database).
 
-Each client gets 10 logins per email and 100 in all every 15 minutes, right or wrong, and 20 signups an hour, also counting emails that are taken. After that it gets a 429. The numbers are in `src/modules/users/limits.ts`. The counts are kept in memory, so several copies of the server count separately.
+Each client gets 10 logins per email and 100 in all every 15 minutes, right or wrong, and 20 signups an hour, also counting emails that are taken. After that it gets a 429. The numbers are in `src/modules/users/limits.ts`. The counts are kept in the database, so all copies of the server share them and a restart doesn't reset them. They hold emails and client addresses, and the server deletes them within about a minute of the end of their 15 minutes or hour.
 
 A client is recognised by the address it connects from, or by the first half of it for IPv6, because one IPv6 client usually has all the addresses that share it. Behind a proxy that is the proxy's address, so without `TRUSTED_PROXIES` all clients share one count, and someone could use it up to keep everyone else out. With it, the server takes the client's address from the `X-Forwarded-For` header, but only when the connection comes from one of those networks. The proxy has to add the address it sees to that header, or replace the header with it. List only proxies you run: whoever connects from a trusted network can claim any address.
 

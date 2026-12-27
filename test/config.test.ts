@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest"
 import { rootCertificates } from "node:tls"
 import { inspect } from "node:util"
-import { Effect, Option, Redacted } from "effect"
+import { Duration, Effect, Option, Redacted } from "effect"
 import { AppConfig, JwtSecret } from "../src/core/config.ts"
 import { testConfig } from "./support.ts"
 
@@ -28,6 +28,9 @@ describe("config", () => {
           production: false,
           databaseUrl: Option.none(),
           databaseCa: Option.none(),
+          databasePoolSize: 10,
+          databaseAcquireTimeout: Duration.seconds(5),
+          databaseQueryTimeout: Duration.seconds(30),
         },
       )
     }),
@@ -121,6 +124,31 @@ describe("config", () => {
         assert.include(String(error), "DATABASE_CA")
         const everything = inspect(error, { depth: null, showHidden: true }) + String(error)
         assert.notInclude(everything, "hunter2")
+      }
+    }),
+  )
+
+  it.effect("reads the database limits, and names one that is invalid", () =>
+    Effect.gen(function* () {
+      const settings = yield* read({
+        DATABASE_POOL_SIZE: "1",
+        DATABASE_ACQUIRE_TIMEOUT: "500 millis",
+        DATABASE_QUERY_TIMEOUT: "2 minutes",
+      })
+      assert.strictEqual(settings.databasePoolSize, 1)
+      assert.strictEqual(Duration.toMillis(settings.databaseAcquireTimeout), 500)
+      assert.strictEqual(Duration.toMillis(settings.databaseQueryTimeout), 120_000)
+
+      for (const DATABASE_POOL_SIZE of ["0", "-1", "1.5", "ten"]) {
+        assert.include(yield* failure({ DATABASE_POOL_SIZE }), "DATABASE_POOL_SIZE")
+      }
+      for (const setting of ["DATABASE_ACQUIRE_TIMEOUT", "DATABASE_QUERY_TIMEOUT"]) {
+        for (const value of ["30", "5s", "0 seconds", "100 micros", "-1 seconds", "25 days"]) {
+          const message = yield* failure({ [setting]: value })
+          assert.include(message, setting)
+          assert.include(message, "such as 5 seconds")
+        }
+        assert.include(yield* failure({ [setting]: "Infinity" }), setting)
       }
     }),
   )

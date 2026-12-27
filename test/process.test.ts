@@ -2,10 +2,10 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Redacted } from "effect"
+import { Effect, Fiber, Layer, Redacted, Schedule } from "effect"
 import { SqlClient } from "effect/sql"
-import { pglite, postgres, withMigrations } from "../src/core/database.ts"
-import { run, temporaryDatabase, testServerUrl } from "./support.ts"
+import { DatabaseLive, pglite, postgres, withMigrations } from "../src/core/database.ts"
+import { run, temporaryDatabase, testConfig, testServerUrl } from "./support.ts"
 
 const JWT_SECRET = "0123456789abcdef0123456789abcdef"
 
@@ -41,6 +41,9 @@ describe("starting in production", () => {
       { setting: "DATABASE_URL", value: "postgres://shop:hunter2@db.example/shop?sslmode=prefer" },
       { setting: "DATABASE_URL", value: "postgres://shop:hunter2@db.example/shop?sslmode=allow" },
       { setting: "DATABASE_CA", value: "hunter2" },
+      { setting: "DATABASE_POOL_SIZE", value: "0" },
+      { setting: "DATABASE_ACQUIRE_TIMEOUT", value: "0 seconds" },
+      { setting: "DATABASE_QUERY_TIMEOUT", value: "30" },
     ]) {
       const problem = value.split("?")[1] ?? "an invalid value"
       it.live(`${file} stops on ${setting} with ${problem}, naming the setting`, () =>
@@ -94,6 +97,60 @@ describe("pnpm db:migrate", () => {
       const second = yield* run("src/migrate.ts", env)
       assert.isTrue(second.succeeded)
       assert.include(second.output, "The database is up to date")
+    }),
+  )
+})
+
+/**
+ * Runs `migrating` while another connection is creating the same table. The first migration has
+ * to wait for that one, and only gets to go on once it has waited for more than a second.
+ */
+const whileSlow = <A, E, R>(url: string, migrating: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const waiting = sql`
+      SELECT 1 FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'
+        AND query LIKE '%CREATE TABLE users%' AND now() - query_start > interval '1 second'
+    `.pipe(
+      Effect.repeat({ schedule: Schedule.spaced("50 millis"), until: (rows) => rows.length > 0 }),
+    )
+    const holding = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const other = yield* sql.reserve
+        yield* other.executeUnprepared("BEGIN", [], undefined)
+        yield* other.executeUnprepared("CREATE TABLE users (id int)", [], undefined)
+        const fiber = yield* Effect.forkDetach(migrating)
+        // If the migration ends early, it failed, and there is nothing left to wait for.
+        yield* Effect.raceFirst(waiting, Fiber.await(fiber))
+        yield* other.executeUnprepared("ROLLBACK", [], undefined)
+        return fiber
+      }),
+    )
+    return yield* Fiber.join(holding)
+  }).pipe(Effect.provide(postgres(Redacted.make(url)), { local: true }))
+
+describe("a migration that takes longer than DATABASE_QUERY_TIMEOUT", () => {
+  const DATABASE_QUERY_TIMEOUT = "300 millis"
+
+  it.live.skipIf(testServerUrl === undefined)("finishes with pnpm db:migrate", () =>
+    Effect.gen(function* () {
+      const DATABASE_URL = yield* temporaryDatabase(testServerUrl ?? "")
+      const migrating = run("src/migrate.ts", { DATABASE_URL, DATABASE_QUERY_TIMEOUT })
+      const { succeeded, output } = yield* whileSlow(DATABASE_URL, migrating)
+      assert.isTrue(succeeded, output)
+      assert.include(output, "Applied 1 users")
+    }),
+  )
+
+  it.live.skipIf(testServerUrl === undefined)("finishes when a development server starts", () =>
+    Effect.gen(function* () {
+      const DATABASE_URL = yield* temporaryDatabase(testServerUrl ?? "")
+      const database = DatabaseLive.pipe(
+        Layer.provide(testConfig({ DATABASE_URL, DATABASE_QUERY_TIMEOUT })),
+      )
+      const migrating = Effect.provide(roles, database, { local: true })
+      assert.deepStrictEqual(yield* whileSlow(DATABASE_URL, migrating), [])
     }),
   )
 })

@@ -1,5 +1,5 @@
 import { NodeHttpServerRequest } from "@effect/platform-node"
-import { ByteSize, Cause, Clock, Effect, Layer } from "effect"
+import { ByteSize, Cause, Clock, Config, Effect, Layer } from "effect"
 import { SecureRandom } from "effect/crypto"
 import {
   HttpIncomingMessage,
@@ -163,14 +163,30 @@ const ClientAddress = Layer.unwrap(
   ),
 )
 
-/** Serves an API with its docs and everything all endpoints share. */
+/**
+ * Whether to serve `/docs` and `/openapi.json`. Development always does. Elsewhere PUBLIC_DOCS has
+ * to ask for it, because not every API is meant for the public.
+ */
+const docsAreServed = Effect.gen(function* () {
+  const { development } = yield* AppConfig
+  // Read in development too, so that an invalid value is noticed before production.
+  const publicDocs = yield* Config.Boolean("PUBLIC_DOCS").pipe(Config.withDefault(false))
+  return development || publicDocs
+})
+
+/** Serves an API with its docs, if they are on, and everything all endpoints share. */
 export const serveApi = <Id extends string, Groups extends HttpApiGroup.Constraint>(
   api: HttpApi.HttpApi<Id, Groups>,
-) =>
-  Layer.mergeAll(
-    HttpApiBuilder.layer(api, { openapiPath: "/openapi.json" }),
-    HttpApiScalar.layer(api, { path: "/docs" }),
-    Cors,
-    ClientAddress,
-    RequestContext,
+) => {
+  const Endpoints = Layer.unwrap(
+    Effect.map(docsAreServed, (served) =>
+      served
+        ? Layer.merge(
+            HttpApiBuilder.layer(api, { openapiPath: "/openapi.json" }),
+            HttpApiScalar.layer(api, { path: "/docs" }),
+          )
+        : HttpApiBuilder.layer(api),
+    ),
   )
+  return Layer.mergeAll(Endpoints, Cors, ClientAddress, RequestContext)
+}

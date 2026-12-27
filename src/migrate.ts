@@ -1,7 +1,7 @@
 import { NodeRuntime } from "@effect/platform-node"
 import { Effect, Layer } from "effect"
 import { AppConfig } from "./core/config.ts"
-import { DatabaseLive, migrate } from "./core/database.ts"
+import { MigrationDatabase, migrate } from "./core/database.ts"
 import { LoggingLive } from "./core/logging.ts"
 
 /** Applies the pending migrations and exits: `pnpm db:migrate`. */
@@ -14,7 +14,7 @@ migrate.pipe(
     ),
   ),
   Effect.provide(
-    DatabaseLive.pipe(Layer.provideMerge(LoggingLive), Layer.provide(AppConfig.layer)),
+    MigrationDatabase.pipe(Layer.provideMerge(LoggingLive), Layer.provide(AppConfig.layer)),
   ),
   NodeRuntime.runMain,
 )
