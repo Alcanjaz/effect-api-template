@@ -1,5 +1,5 @@
 import { X509Certificate } from "node:crypto"
-import { Config, Context, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
+import { Config, Context, Duration, Effect, Layer, Option, Redacted, Result, Schema } from "effect"
 import { SecureRandom } from "effect/crypto"
 import { IpNetwork } from "effect/net"
 
@@ -67,6 +67,31 @@ const DatabaseCa = Config.schema(
   "DATABASE_CA",
 )
 
+const PoolSize = Schema.Int.check(
+  Schema.makeFilter((size: number) => (size >= 1 ? undefined : "must be 1 or more")),
+)
+
+const parseDuration = Schema.decodeUnknownOption(Schema.DurationFromString)
+
+/** The most that both Postgres and Node's timers can hold, almost 25 days. */
+const longestTimeout = Duration.millis(2 ** 31 - 1)
+
+/**
+ * Zero is refused because it is unclear: Postgres reads it as no limit, and others as no time at
+ * all. "Infinity" is refused because these limits are what keeps one slow query from holding a
+ * connection for good.
+ */
+const Timeout = Schema.String.check(
+  Schema.makeFilter((value: string) =>
+    Option.exists(
+      parseDuration(value),
+      Duration.between({ minimum: Duration.millis(1), maximum: longestTimeout }),
+    )
+      ? undefined
+      : "must be a time such as 5 seconds or 500 millis, from 1 millis to 24 days",
+  ),
+).pipe(Schema.decodeTo(Schema.DurationFromString))
+
 /** Bytes, because that is what the signature's strength depends on. The message never repeats it. */
 const Secret = Config.schema(
   Schema.Redacted(Schema.String).check(
@@ -95,6 +120,12 @@ export class AppConfig extends Context.Service<
     readonly databaseUrl: Option.Option<Redacted.Redacted>
     /** Certificates to trust for the database instead of the public ones. */
     readonly databaseCa: Option.Option<Redacted.Redacted>
+    /** How many connections this copy of the server may have. */
+    readonly databasePoolSize: number
+    /** How long a query may wait for a connection, including the time to open one. */
+    readonly databaseAcquireTimeout: Duration.Duration
+    /** How long Postgres may work on a query before it stops it. */
+    readonly databaseQueryTimeout: Duration.Duration
   }
 >()("core/AppConfig") {
   static readonly layer = Layer.effect(
@@ -108,6 +139,15 @@ export class AppConfig extends Context.Service<
           Config.map((networks) => networks.map((network) => IpNetwork.fromStringUnsafe(network))),
         ),
         databaseCa: Config.option(DatabaseCa),
+        databasePoolSize: Config.schema(PoolSize, "DATABASE_POOL_SIZE").pipe(
+          Config.withDefault(10),
+        ),
+        databaseAcquireTimeout: Config.schema(Timeout, "DATABASE_ACQUIRE_TIMEOUT").pipe(
+          Config.withDefault(Duration.seconds(5)),
+        ),
+        databaseQueryTimeout: Config.schema(Timeout, "DATABASE_QUERY_TIMEOUT").pipe(
+          Config.withDefault(Duration.seconds(30)),
+        ),
         env: Environment,
       })
       const development = env === "development"
