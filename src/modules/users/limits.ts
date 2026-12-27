@@ -3,6 +3,7 @@ import { Context, Duration, Effect, Layer, Option } from "effect"
 import type { HttpServerRequest } from "effect/http"
 import { RateLimiter } from "effect/persistence"
 import { TooManyLogins, TooManySignups } from "./endpoints.ts"
+import { LimitStoreLive } from "./limit-store.ts"
 
 /** Logins count right or wrong. The first limit protects one account. */
 export const loginLimit = 10
@@ -34,7 +35,7 @@ export const clientNetwork = (address: string) => {
 const clientOf = ({ remoteAddress }: HttpServerRequest.HttpServerRequest) =>
   clientNetwork(Option.getOrElse(remoteAddress, () => "unknown"))
 
-/** Counts in this process's memory, so each running copy of the server counts alone. */
+/** Counts in the database, so all running copies of the server share the limits. */
 export class AuthLimits extends Context.Service<
   AuthLimits,
   {
@@ -82,5 +83,5 @@ export class AuthLimits extends Context.Service<
           ),
       }
     }),
-  ).pipe(Layer.provide(RateLimiter.layer), Layer.provide(RateLimiter.layerStoreMemory))
+  ).pipe(Layer.provide(RateLimiter.layer), Layer.provide(LimitStoreLive))
 }
